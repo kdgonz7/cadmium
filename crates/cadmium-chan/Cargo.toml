@@ -1,0 +1,6 @@
+[package]
+name = "cadmium-chan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Channel runtime for Cadmium: bounded channels with overflow policies, bit-level reads, and thread/pool scheduling"

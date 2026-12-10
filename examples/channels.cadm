@@ -1,0 +1,71 @@
+#[cadm_enable(shared_channel_state)]
+
+// 1. Overflow policies: mutex (drop newest) vs latest (drop oldest)
+let mx = cadm.channel("mutex");
+let lt = cadm.channel("latest");
+let i = 1;
+while i <= 5 {
+    mx.send(i);
+    lt.send(i);
+    i += 1;
+}
+println("mutex kept=", mx.try_recv(), " dropped=", mx.stat("dropped"));
+println("latest kept=", lt.try_recv(), " dropped=", lt.stat("dropped"));
+
+// 2. Shared reference-counted buffers vs copied plain buffers
+let shared payload = cadm.buffer(b"shared-packet");
+let plain = cadm.buffer(b"plain-packet");
+let q = cadm.channel("queue", 8);
+let before = cadm.refs(payload);
+q.send(payload);
+q.send(payload);
+println("shared refs delta=", cadm.refs(payload) - before);
+let p_before = cadm.refs(plain);
+q.send(plain);
+println("plain refs delta=", cadm.refs(plain) - p_before);
+
+// 3. Bit-by-bit channel reading
+let bits = cadm.channel();
+bits.send(b"\xa5");
+let out = "";
+let b = 0;
+while b < 8 {
+    if bits.read_bit() { out += "1"; } else { out += "0"; }
+    b += 1;
+}
+println("bits=", out);
+
+// 4. Pooled scheduling modes: round_robin and lottery
+let rr = cadm.channel("queue", 16, "round_robin");
+let lot = cadm.channel("queue", 16, "lottery");
+let acc = cadm.channel("queue", 16);
+
+rr.run_worker(|| -> {
+    while true {
+        if (cadm.read_incoming()) | v | {
+            acc.send(v * 2);
+        }
+    }
+});
+lot.run_worker(|| -> {
+    while true {
+        if (cadm.read_incoming()) | v | {
+            acc.send(v + 10);
+        }
+    }
+});
+
+rr.send(5);
+lot.send(5);
+cadm.converge(rr, lot);
+
+let sum = 0;
+let more = true;
+while more {
+    if (acc.try_recv()) | v | {
+        sum += v;
+    } else {
+        more = false;
+    }
+}
+println("worker sum=", sum);

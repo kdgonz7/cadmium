@@ -1,0 +1,12 @@
+﻿[package]
+name = "cadmium-vm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cadmium-ir = { path = "../cadmium-ir" }
+cadmium-chan = { path = "../cadmium-chan" }
+
+[dev-dependencies]
+cadmium-lang = { path = "../cadmium-lang" }

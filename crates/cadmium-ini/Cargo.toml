@@ -1,0 +1,10 @@
+﻿[package]
+name = "cadmium-ini"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cadmium-chan = { path = "../cadmium-chan" }
+cadmium-vm = { path = "../cadmium-vm" }
+

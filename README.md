@@ -1,0 +1,91 @@
+# Cadmium
+
+Cadmium is a Rust-backed, channel-only programming language. There are no variable storage slots—every `let` binding opens a one-slot "latest" channel, closures capture channel references, and concurrency is built directly into channels and their configurable worker scheduling (`thread`, `round_robin`, `lottery`).
+
+## Workspace Crates
+
+- [`crates/cadmium-chan`](crates/cadmium-chan): Channel runtime (`Channel<T>`, `Overflow::{Block, DropNewest, DropOldest}`, bit-level `Encode` reads, and `Scheduler` with `Dedicated`, `RoundRobin`, and `Lottery` lanes).
+- [`crates/cadmium-ir`](crates/cadmium-ir): Stack- and cell-based IR, `ModuleBuilder` / `FunctionBuilder` (`InstructionSink`), structural `Module::verify()`, `Backend` trait, `CadmiumVmBackend` (`CDMV` binary bytecode), and `TextBackend` disassembler.
+- [`crates/cadmium-lang`](crates/cadmium-lang): Lexer, recursive-descent / precedence-climbing parser, constant-folding optimizer, and IR codegen.
+- [`crates/cadmium-vm`](crates/cadmium-vm): Stack VM, reference-counted `Shared` buffers vs copy-on-send `Bytes`, `Perf` stopwatches, and an extensible `Stdlib` (`StdModule` trait).
+- [`crates/cadmium-ini`](crates/cadmium-ini): Channel-backed multithreaded INI parser (`parse_parallel`) and the `ini.*` standard library module.
+- [`crates/cadmium`](crates/cadmium): Umbrella library crate and `cadmium` CLI binary.
+- [`editors/vscode-cadmium`](editors/vscode-cadmium): VS Code extension with syntax highlighting, hover docs, and autocomplete generated from the Rust `Stdlib`.
+
+## Quick Start
+
+Run the workspace tests:
+
+```sh
+cargo test --workspace
+```
+
+Run example programs with the CLI:
+
+```sh
+cargo run -p cadmium -- run examples/hello.cadm
+cargo run -p cadmium -- run examples/channels.cadm
+cargo run -p cadmium -- run examples/ini_bench.cadm
+cargo run -p cadmium -- disasm examples/hello.cadm
+cargo run -p cadmium -- compile examples/hello.cadm -o hello.cdmv
+cargo run -p cadmium -- ini examples/sample.ini --workers 4 --exec round_robin --bench
+```
+
+## Channel Model & Example
+
+```cadmium
+#[cadm_enable(shared_channel_state)] // allows a shared safe version of channel x to be in channel y.
+
+let x = cadm.channel();
+let y = cadm.channel();
+
+let shared msg = cadm.buffer(b"hello, world!");
+fn func_worker() {
+    while true {
+        println("Channel ", cadm.current_channel(), ": Hello, waiting for useful responses!");
+        if (cadm.read_incoming()) | bytes | {
+            println("Received bytes: ", cadm.str.to(bytes, "utf-8"));
+        }
+    }
+}
+x.run_worker(func_worker);
+y.run_worker(|| -> { x.send(msg); });
+cadm.converge(x, y); // the .join() in other languages
+```
+
+### Channel Modes & Scheduling
+
+- `cadm.channel([mode, capacity, exec])`
+  - `mode`: `"queue"` (blocking backpressure), `"drop_newest"`, `"drop_oldest"`, `"mutex"` (capacity 1, drop newest), `"latest"` (capacity 1, drop oldest).
+  - `exec`: `"thread"` (dedicated OS thread), `"round_robin"` (pooled lanes), `"lottery"` (load-weighted pooled lanes).
+- `chan.read_bit()` / `cadm.read_bit()`: consumes queued payloads one bit at a time (MSB first).
+- `let shared name = ...`: requires `#[cadm_enable(shared_channel_state)]`; sends share an `Arc` buffer instead of copying, measurable with `cadm.refs(val)`.
+
+## Extending the Standard Library in Rust
+
+Implement `cadmium_vm::StdModule` and install it on `cadmium_vm::Stdlib`:
+
+```rust
+use cadmium_vm::{Arity, StdModule, Stdlib, Value};
+
+pub struct MyModule;
+
+impl StdModule for MyModule {
+    fn name(&self) -> &'static str { "my" }
+    fn install(&self, lib: &mut Stdlib) {
+        lib.register(
+            "my.greet",
+            Arity::Exactly(1),
+            "my.greet(name) -> str",
+            "Greets the caller.",
+            |_ctx, args| Ok(Value::str(format!("hello, {}", args[0]))),
+        );
+    }
+}
+```
+
+Then regenerate VS Code autocomplete metadata with:
+
+```sh
+cargo run -p cadmium -- stdlib --json > editors/vscode-cadmium/stdlib.json
+```

@@ -1,0 +1,12 @@
+// Parallel INI parsing benchmark using Cadmium's performance builtins.
+
+cadm.perf.start("ini_parse_file");
+let doc = cadm.ini.parse_file("examples/sample.ini", 4, "round_robin");
+let elapsed_ns = cadm.perf.stop("ini_parse_file");
+
+println("Sections: ", cadm.ini.sections(doc));
+println("App: ", cadm.ini.get(doc, "", "app_name"), " v", cadm.ini.get(doc, "", "version"));
+println("Server: ", cadm.ini.get(doc, "server", "host"), ":", cadm.ini.get(doc, "server", "port"));
+println("Elapsed (ns): ", elapsed_ns);
+println();
+println(cadm.perf.report());

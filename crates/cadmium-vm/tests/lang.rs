@@ -1,0 +1,355 @@
+//! Language-level tests: source → IR → VM, asserting on captured output.
+
+use cadmium_vm::{Runtime, RuntimeConfig, Stdlib, VmError};
+
+fn run_with(src: &str, lib: Stdlib) -> Result<String, String> {
+    let module = cadmium_lang::compile(src).map_err(|e| format!("compile: {e}"))?;
+    let cfg = RuntimeConfig { capture_output: true, ..RuntimeConfig::default() };
+    let rt = Runtime::new(module, lib, cfg).map_err(|e| e.to_string())?;
+    rt.run().map_err(|e| e.to_string())?;
+    Ok(rt.captured_output())
+}
+
+fn run(src: &str) -> String {
+    match run_with(src, Stdlib::with_defaults()) {
+        Ok(o) => o,
+        Err(e) => panic!("program failed: {e}\n{src}"),
+    }
+}
+
+fn fails(src: &str) -> String {
+    run_with(src, Stdlib::with_defaults()).expect_err("program should fail")
+}
+
+#[test]
+fn math_and_printing() {
+    assert_eq!(run("println(1 + 2 * 3, \" \", 2 ** 10, \" \", 7 / 2, \" \", 7.0 / 2, \" \", -7 % 3);"), "7 1024 3 3.5 -1\n");
+    let x = "let a = 6; let b = 7; println(a * b, \" \", a ** 2 + b ** 2, \" \", (a + b) * (a - b));";
+    assert_eq!(run(x), "42 85 -13\n");
+    assert_eq!(run("print(\"a\"); print(1); println();"), "a1\n");
+}
+
+#[test]
+fn strings_comparisons_and_logic() {
+    assert_eq!(run("println(\"n=\" + 3, \" \", \"a\" < \"b\", \" \", 1 == 1.0, \" \", !null);"), "n=3 true true true\n");
+    assert_eq!(run("let x = null; println(x || \"dflt\", \" \", 0 && \"yes\", \" \", false && boom());"), "dflt yes false\n");
+}
+
+#[test]
+fn variables_are_channels_and_assignment_sends() {
+    assert_eq!(run("let x = 1; x = x + 1; x += 10; println(x);"), "12\n");
+    assert_eq!(run("let x = 1; let x = x + 1; println(x);"), "2\n");
+}
+
+#[test]
+fn closures_share_captured_cells() {
+    let src = r#"
+        let n = 0;
+        let inc = || -> { n += 1; };
+        inc(); inc(); inc();
+        println(n);
+        let add = |a, b| -> a + b;
+        println(add(2, 3));
+        let outer = || -> { let inner = || -> { n = n * 10; }; inner(); };
+        outer();
+        println(n);
+    "#;
+    assert_eq!(run(src), "3\n5\n30\n");
+}
+
+#[test]
+fn functions_and_recursion() {
+    let src = r#"
+        fn fib(n) { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); }
+        fn apply(f, x) { return f(x); }
+        println(fib(20));
+        println(apply(fib, 10));
+        println(apply(|v| -> v * 2, 21));
+    "#;
+    assert_eq!(run(src), "6765\n55\n42\n");
+}
+
+#[test]
+fn loops_break_continue() {
+    let src = r#"
+        let i = 0; let sum = 0;
+        while true {
+            i += 1;
+            if i > 10 { break; }
+            if i % 2 == 0 { continue; }
+            sum += i;
+        }
+        println(sum);
+    "#;
+    assert_eq!(run(src), "25\n");
+}
+
+#[test]
+fn if_capture_binds_non_null() {
+    let src = r#"
+        fn maybe(x) { if x { return x * 2; } return null; }
+        if (maybe(4)) | v | { println("got ", v); } else { println("none"); }
+        if (maybe(false)) | v | { println("got ", v); } else { println("none"); }
+    "#;
+    assert_eq!(run(src), "got 8\nnone\n");
+}
+
+#[test]
+fn loop_cells_are_fresh_per_iteration() {
+    let src = r#"
+        let fs = cadm.list.of();
+        let i = 0;
+        let last = null;
+        while i < 3 { let j = i * 10; if i == 1 { last = || -> j; } i += 1; }
+        println(last());
+    "#;
+    assert_eq!(run(src), "10\n");
+}
+
+#[test]
+fn runtime_errors_carry_context() {
+    let e = fails("let a = 1 / (1 - 1);");
+    assert!(e.contains("division by zero") && e.contains("<main>"), "{e}");
+    assert!(fails("println(1 - \"a\");").contains("cannot apply"));
+    assert!(fails("let x = 5; x();").contains("cannot call"));
+    assert!(fails("let x = 5; x.nope();").contains("no method `nope`"));
+    assert!(fails("cadm.assert(1 == 2, \"math is broken\");").contains("math is broken"));
+    assert!(fails("fn f() { return f(); } f();").contains("stack overflow"));
+    assert!(fails("let f = |a| -> a; f();").contains("expects 1"));
+    assert!(fails("cadm.read_incoming();").contains("inside a channel worker"));
+}
+
+#[test]
+fn unknown_builtins_and_bad_arity_fail_at_load() {
+    assert!(fails("cadm.nope();").contains("unknown builtin `nope`"));
+    assert!(fails("cadm.channel(1, 2, 3, 4);").contains("takes 0 to 3 arguments"));
+}
+
+#[test]
+fn shared_buffers_are_reference_counted_plain_are_copied() {
+    let src = r#"
+        #[cadm_enable(shared_channel_state)]
+        let c = cadm.channel();
+        let shared m = cadm.buffer(b"data");
+        let plain = cadm.buffer(b"data");
+        let before = cadm.refs(m);
+        c.send(m); c.send(m);
+        let after = cadm.refs(m);
+        println("shared: ", after - before);
+        let pb = cadm.refs(plain);
+        c.send(plain);
+        println("plain: ", cadm.refs(plain) - pb);
+        println(cadm.type_of(c.try_recv()), " ", c.len());
+        c.try_recv(); c.try_recv();
+        println("released: ", cadm.refs(m) == before);
+    "#;
+    assert_eq!(run(src), "shared: 2\nplain: 0\nbytes 2\nreleased: true\n");
+}
+
+#[test]
+fn channel_policies_from_the_language() {
+    let src = r#"
+        let q = cadm.channel("queue", 4);
+        let mx = cadm.channel("mutex");
+        let lt = cadm.channel("latest");
+        let dn = cadm.channel("drop_newest", 2);
+        let i = 0;
+        while i < 5 { q.send(i); mx.send(i); lt.send(i); dn.send(i); i += 1; }
+        // mutex keeps the first, latest keeps the last, drop_newest keeps the first two
+        println(q.len(), " ", mx.try_recv(), " ", lt.try_recv(), " ", dn.len());
+        println(mx.stat("dropped"), " ", lt.stat("dropped"), " ", dn.stat("dropped"), " ", dn.stat("sent"));
+    "#;
+    // q has cap 4 with blocking policy, so only send 4 to it
+    let src = src.replace("q.send(i);", "if i < 4 { q.send(i); }");
+    assert_eq!(run(&src), "4 0 4 2\n4 4 3 5\n");
+}
+
+#[test]
+fn bits_are_read_one_at_a_time() {
+    let src = r#"
+        let c = cadm.channel();
+        c.send(b"\xa0");
+        let out = "";
+        let i = 0;
+        while i < 8 { if c.read_bit() { out += "1"; } else { out += "0"; } i += 1; }
+        println(out);
+    "#;
+    assert_eq!(run(src), "10100000\n");
+}
+
+#[test]
+fn spec_example_runs_end_to_end() {
+    let src = r#"
+        #[cadm_enable(shared_channel_state)]
+        let x = cadm.channel();
+        let y = cadm.channel();
+        let shared msg = cadm.buffer(b"hello, world!");
+        fn func_worker() {
+            while true {
+                println("Channel ", cadm.current_channel(), ": Hello, waiting for useful responses!");
+                if (cadm.read_incoming()) | bytes | {
+                    println("Received bytes: ", cadm.str.to(bytes, "utf-8"));
+                }
+            }
+        }
+        x.run_worker(func_worker);
+        y.run_worker(|| -> { x.send(msg); });
+        cadm.converge(x, y);
+        println("done");
+    "#;
+    let out = run(src);
+    assert!(out.contains("Received bytes: hello, world!\n"), "{out}");
+    assert_eq!(out.matches("Received bytes").count(), 1, "{out}");
+    assert!(out.contains("Hello, waiting for useful responses!"));
+    assert!(out.ends_with("done\n"));
+}
+
+#[test]
+fn workers_on_all_exec_modes_process_messages() {
+    for exec in ["thread", "round_robin", "lottery"] {
+        let src = format!(
+            r#"
+            let inbox = cadm.channel("queue", 64, "{exec}");
+            let results = cadm.channel("queue", 64);
+            inbox.run_worker(|| -> {{
+                while true {{
+                    if (cadm.read_incoming()) | n | {{ results.send(n * n); }}
+                }}
+            }});
+            let i = 1;
+            while i <= 5 {{ inbox.send(i); i += 1; }}
+            cadm.converge(inbox);
+            let total = 0;
+            while (results.try_recv()) | r | {{ total += r; }}
+            println(total);
+            "#
+        );
+        // `while (...) | r |` is not a language form; use a manual drain loop instead.
+        let src = src.replace(
+            "while (results.try_recv()) | r | { total += r; }",
+            "let going = true; while going { if (results.try_recv()) | r | { total += r; } else { going = false; } }",
+        );
+        assert_eq!(run(&src), "55\n", "exec mode {exec}");
+    }
+}
+
+#[test]
+fn worker_errors_surface_through_converge() {
+    let src = r#"
+        let c = cadm.channel();
+        c.run_worker(|| -> { let z = 1 / 0; });
+        cadm.converge(c);
+    "#;
+    let e = fails(src);
+    assert!(e.contains("division by zero") && e.contains("worker"), "{e}");
+}
+
+#[test]
+fn converge_closes_channels_so_late_sends_report_false() {
+    let src = r#"
+        let c = cadm.channel();
+        c.run_worker(|| -> { while true { cadm.read_incoming(); } });
+        c.send(1);
+        cadm.converge(c);
+        println(c.is_closed(), " ", c.send(2), " ", c.stat("received"));
+    "#;
+    assert_eq!(run(src), "true false 1\n");
+}
+
+#[test]
+fn many_workers_fan_in_through_one_channel() {
+    let src = r#"
+        let sink = cadm.channel("queue", 1024);
+        let total = 0;
+        let consumer = cadm.channel();
+        consumer.run_worker(|| -> {
+            while true { if (sink.poll()) | v | { total += v; } }
+        });
+        let i = 0;
+        while i < 4 {
+            let p = cadm.channel("queue", 8, "round_robin");
+            let base = i * 100;
+            p.run_worker(|| -> { let k = 0; while k < 10 { sink.send(base + k); k += 1; } });
+            cadm.converge(p);
+            i += 1;
+        }
+        cadm.converge(consumer);
+        println(total, " ", sink.len(), " ", sink.stat("sent"), " ", sink.stat("received"));
+    "#;
+    assert_eq!(run(src), "6180 0 40 40\n");
+}
+
+#[test]
+fn perf_builtins_measure_time() {
+    let src = r#"
+        let t0 = cadm.perf.now();
+        cadm.perf.start("nap");
+        cadm.sleep(5);
+        let ns = cadm.perf.stop("nap");
+        println(ns >= 5000000, " ", cadm.perf.now() > t0, " ", cadm.perf.count("nap"), " ", cadm.perf.total("nap") == ns);
+        println(cadm.str.contains(cadm.perf.report(), "nap"));
+        cadm.perf.reset();
+        println(cadm.perf.count("nap"));
+    "#;
+    assert_eq!(run(src), "true true 1 true\ntrue\n0\n");
+    assert!(fails("cadm.perf.stop(\"never\");").contains("was not started"));
+}
+
+#[test]
+fn text_and_collection_builtins() {
+    let src = r#"
+        let b = cadm.str.from("héllo", "utf-8");
+        println(cadm.len(b), " ", cadm.str.to(b, "utf-8"), " ", cadm.str.upper("abc"), " ", cadm.str.trim("  x "));
+        let parts = cadm.str.split("a,b,c", ",");
+        println(parts, " ", parts.get(1), " ", parts.get(9), " ", cadm.len(parts));
+        println(cadm.math.sqrt(16), " ", cadm.math.floor(2.7), " ", cadm.math.max(3, 9), " ", cadm.math.abs(-4));
+        println(cadm.to_int("42") + 1, " ", cadm.to_float("1.5"), " ", cadm.type_of(1.5));
+    "#;
+    assert_eq!(run(src), "6 héllo ABC x\n[\"a\", \"b\", \"c\"] b null 3\n4.0 2 9 4\n43 1.5 float\n");
+    assert!(fails("cadm.str.to(b\"\\xff\", \"utf-8\");").contains("invalid utf-8"));
+    assert!(fails("cadm.str.to(b\"a\", \"klingon\");").contains("unsupported encoding"));
+}
+
+#[test]
+fn stdlib_is_extensible() {
+    use cadmium_vm::{Arity, StdModule, Value};
+    struct Shout;
+    impl StdModule for Shout {
+        fn name(&self) -> &'static str {
+            "shout"
+        }
+        fn install(&self, lib: &mut Stdlib) {
+            lib.register("shout.loud", Arity::Exactly(1), "loud(s) -> str", "Uppercases with !", |_c, a| {
+                Ok(Value::str(format!("{}!", a[0].to_string().to_uppercase())))
+            });
+            lib.register("str.shout", Arity::Exactly(1), "shout()", "method form", |_c, a| {
+                Ok(Value::str(format!("{}!!", a[0])))
+            });
+        }
+    }
+    let mut lib = Stdlib::with_defaults();
+    lib.install(&Shout);
+    assert_eq!(run_with("println(cadm.shout.loud(\"hi\"));", lib.clone()), Ok("HI!\n".to_string()));
+    assert_eq!(run_with("let s = \"yo\"; println(cadm.shout.loud(\"hi\"), \" \", s.shout());", lib), Ok("HI! yo!!\n".to_string()));
+}
+
+#[test]
+fn bytecode_roundtrip_executes_identically() {
+    let src = "let x = 3; fn sq(n) { return n * n; } println(sq(x) + 1);";
+    let module = cadmium_lang::compile(src).unwrap();
+    let bytes = {
+        use cadmium_ir::Backend;
+        cadmium_ir::CadmiumVmBackend.emit(&module).unwrap()
+    };
+    let decoded = cadmium_ir::bytecode::decode(&bytes).unwrap();
+    let cfg = RuntimeConfig { capture_output: true, ..RuntimeConfig::default() };
+    let rt = Runtime::new(decoded, Stdlib::with_defaults(), cfg).unwrap();
+    rt.run().unwrap();
+    assert_eq!(rt.captured_output(), "10\n");
+}
+
+#[test]
+fn vm_error_variants_display() {
+    assert!(VmError::ChannelClosed.to_string().contains("closed"));
+    assert!(VmError::Load("x".into()).to_string().starts_with("load error"));
+}

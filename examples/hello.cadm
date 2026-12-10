@@ -1,0 +1,17 @@
+#[cadm_enable(shared_channel_state)] // allows a shared safe version of channel x to be in channel y.
+
+let x = cadm.channel();
+let y = cadm.channel();
+
+let shared msg = cadm.buffer(b"hello, world!");
+fn func_worker() {
+    while true {
+        println("Channel ", cadm.current_channel(), ": Hello, waiting for useful responses!");
+        if (cadm.read_incoming()) | bytes | {
+            println("Received bytes: ", cadm.str.to(bytes, "utf-8"));
+        }
+    }
+}
+x.run_worker(func_worker);
+y.run_worker(|| -> { x.send(msg); });
+cadm.converge(x, y); // the .join() in other languages

@@ -1,0 +1,288 @@
+use cadmium_chan::{Channel, Config, Encode, Exec};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+static NEXT_CHANNEL_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A channel as seen by programs: the queue, its id, and where its worker runs.
+pub struct VmChannel {
+    pub id: u64,
+    pub chan: Channel<Value>,
+    pub exec: Exec,
+}
+
+impl VmChannel {
+    pub fn new(cfg: Config, exec: Exec) -> Arc<VmChannel> {
+        Arc::new(VmChannel { id: NEXT_CHANNEL_ID.fetch_add(1, Ordering::Relaxed), chan: Channel::new(cfg), exec })
+    }
+
+    /// A one-slot "latest" channel holding `v`: the representation of a variable.
+    pub fn cell(v: Value) -> Arc<VmChannel> {
+        let c = VmChannel::new(Config::latest(), Exec::Dedicated);
+        let _ = c.chan.send(v);
+        c
+    }
+}
+
+pub struct Closure {
+    pub func: u32,
+    pub captures: Vec<Arc<VmChannel>>,
+}
+
+#[derive(Clone)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(Arc<str>),
+    /// Mutable-by-copy buffer: sending it to a channel copies the bytes.
+    Bytes(Arc<Vec<u8>>),
+    /// Shared buffer (`let shared`): sending it shares the allocation (reference counted).
+    Shared(Arc<Vec<u8>>),
+    List(Arc<Vec<Value>>),
+    Map(Arc<BTreeMap<String, Value>>),
+    Chan(Arc<VmChannel>),
+    Closure(Arc<Closure>),
+}
+
+impl Value {
+    pub fn str(s: impl AsRef<str>) -> Value {
+        Value::Str(Arc::from(s.as_ref()))
+    }
+    pub fn bytes(b: Vec<u8>) -> Value {
+        Value::Bytes(Arc::new(b))
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Null => "null",
+            Value::Bool(_) => "bool",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Str(_) => "str",
+            Value::Bytes(_) | Value::Shared(_) => "bytes",
+            Value::List(_) => "list",
+            Value::Map(_) => "map",
+            Value::Chan(_) => "chan",
+            Value::Closure(_) => "fn",
+        }
+    }
+
+    /// Only `null` and `false` are falsy.
+    pub fn truthy(&self) -> bool {
+        !matches!(self, Value::Null | Value::Bool(false))
+    }
+
+    /// Number of live references to the underlying allocation, if it has one.
+    pub fn ref_count(&self) -> Option<usize> {
+        Some(match self {
+            Value::Str(a) => Arc::strong_count(a),
+            Value::Bytes(a) | Value::Shared(a) => Arc::strong_count(a),
+            Value::List(a) => Arc::strong_count(a),
+            Value::Map(a) => Arc::strong_count(a),
+            Value::Chan(a) => Arc::strong_count(a),
+            Value::Closure(a) => Arc::strong_count(a),
+            _ => return None,
+        })
+    }
+
+    /// What a channel does with this value on `send`: plain buffers are copied
+    /// (isolation); shared buffers and immutable values share their allocation.
+    pub fn for_send(&self) -> Value {
+        match self {
+            Value::Bytes(b) => Value::Bytes(Arc::new((**b).clone())),
+            other => other.clone(),
+        }
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, o: &Value) -> bool {
+        use Value::*;
+        match (self, o) {
+            (Null, Null) => true,
+            (Bool(a), Bool(b)) => a == b,
+            (Int(a), Int(b)) => a == b,
+            (Float(a), Float(b)) => a == b,
+            (Int(a), Float(b)) | (Float(b), Int(a)) => (*a as f64) == *b,
+            (Str(a), Str(b)) => a == b,
+            (Bytes(a) | Shared(a), Bytes(b) | Shared(b)) => a == b,
+            (List(a), List(b)) => a == b,
+            (Map(a), Map(b)) => a == b,
+            (Chan(a), Chan(b)) => Arc::ptr_eq(a, b),
+            (Closure(a), Closure(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Encode for Value {
+    /// Bit-level view of a value (MSB first): buffers/strings as their bytes,
+    /// ints as 8 little-endian bytes, bools as one byte; others have no bits.
+    fn encode(&self) -> Vec<u8> {
+        match self {
+            Value::Bytes(b) | Value::Shared(b) => (**b).clone(),
+            Value::Str(s) => s.as_bytes().to_vec(),
+            Value::Int(i) => i.to_le_bytes().to_vec(),
+            Value::Float(f) => f.to_bits().to_le_bytes().to_vec(),
+            Value::Bool(b) => vec![*b as u8],
+            _ => vec![],
+        }
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Null => write!(f, "null"),
+            Value::Bool(b) => write!(f, "{b}"),
+            Value::Int(i) => write!(f, "{i}"),
+            Value::Float(x) => {
+                if x.is_finite() && x.fract() == 0.0 && x.abs() < 1e15 {
+                    write!(f, "{x:.1}")
+                } else {
+                    write!(f, "{x}")
+                }
+            }
+            Value::Str(s) => write!(f, "{s}"),
+            Value::Bytes(b) | Value::Shared(b) => {
+                write!(f, "b\"")?;
+                for &c in b.iter() {
+                    match c {
+                        b'"' => write!(f, "\\\"")?,
+                        b'\\' => write!(f, "\\\\")?,
+                        0x20..=0x7e => write!(f, "{}", c as char)?,
+                        _ => write!(f, "\\x{c:02x}")?,
+                    }
+                }
+                write!(f, "\"")
+            }
+            Value::List(l) => {
+                write!(f, "[")?;
+                for (i, v) in l.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    match v {
+                        Value::Str(s) => write!(f, "{s:?}")?,
+                        other => write!(f, "{other}")?,
+                    }
+                }
+                write!(f, "]")
+            }
+            Value::Map(m) => {
+                write!(f, "{{")?;
+                for (i, (k, v)) in m.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    match v {
+                        Value::Str(s) => write!(f, "{k:?}: {s:?}")?,
+                        other => write!(f, "{k:?}: {other}")?,
+                    }
+                }
+                write!(f, "}}")
+            }
+            Value::Chan(c) => write!(f, "chan#{}", c.id),
+            Value::Closure(c) => write!(f, "<fn#{}>", c.func),
+        }
+    }
+}
+
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}({})", self.type_name(), self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum VmError {
+    Runtime(String),
+    /// A worker's channel was closed and drained; ends the worker cleanly.
+    ChannelClosed,
+    Load(String),
+}
+
+impl VmError {
+    pub fn rt(msg: impl Into<String>) -> VmError {
+        VmError::Runtime(msg.into())
+    }
+}
+
+impl fmt::Display for VmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VmError::Runtime(m) => write!(f, "runtime error: {m}"),
+            VmError::ChannelClosed => write!(f, "runtime error: channel closed"),
+            VmError::Load(m) => write!(f, "load error: {m}"),
+        }
+    }
+}
+impl std::error::Error for VmError {}
+
+pub type VmResult<T> = Result<T, VmError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truthiness() {
+        assert!(!Value::Null.truthy());
+        assert!(!Value::Bool(false).truthy());
+        assert!(Value::Int(0).truthy());
+        assert!(Value::bytes(vec![]).truthy());
+    }
+
+    #[test]
+    fn display_forms() {
+        assert_eq!(Value::Float(2.0).to_string(), "2.0");
+        assert_eq!(Value::Float(2.5).to_string(), "2.5");
+        assert_eq!(Value::bytes(b"a\"\n".to_vec()).to_string(), "b\"a\\\"\\x0a\"");
+        assert_eq!(Value::List(Arc::new(vec![Value::Int(1), Value::str("x")])).to_string(), "[1, \"x\"]");
+    }
+
+    #[test]
+    fn equality_is_structural_but_channels_are_identity() {
+        assert_eq!(Value::Int(1), Value::Float(1.0));
+        assert_eq!(Value::bytes(vec![1]), Value::Shared(Arc::new(vec![1])));
+        assert_ne!(Value::Int(1), Value::str("1"));
+        let a = VmChannel::new(Config::default(), Exec::Dedicated);
+        let b = VmChannel::new(Config::default(), Exec::Dedicated);
+        assert_eq!(Value::Chan(a.clone()), Value::Chan(a.clone()));
+        assert_ne!(Value::Chan(a), Value::Chan(b));
+    }
+
+    #[test]
+    fn plain_buffers_copy_on_send_shared_buffers_share() {
+        let plain = Value::bytes(b"hi".to_vec());
+        let sent = plain.for_send();
+        assert_eq!(plain.ref_count(), Some(1), "copy must not add a reference");
+        assert_eq!(plain, sent);
+
+        let shared = Value::Shared(Arc::new(b"hi".to_vec()));
+        let s1 = shared.for_send();
+        let s2 = shared.for_send();
+        assert_eq!(shared.ref_count(), Some(3));
+        drop((s1, s2));
+        assert_eq!(shared.ref_count(), Some(1), "dropping sends releases references");
+    }
+
+    #[test]
+    fn cells_hold_the_latest_value() {
+        let c = VmChannel::cell(Value::Int(1));
+        let _ = c.chan.send(Value::Int(2));
+        assert_eq!(c.chan.peek(), Some(Value::Int(2)));
+        assert_eq!(c.chan.len(), 1);
+    }
+
+    #[test]
+    fn bit_encoding() {
+        assert_eq!(Value::Bool(true).encode(), vec![1]);
+        assert_eq!(Value::Int(1).encode().len(), 8);
+        assert!(Value::Null.encode().is_empty());
+    }
+}
