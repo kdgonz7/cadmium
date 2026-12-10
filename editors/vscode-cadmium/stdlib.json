@@ -1,4 +1,4 @@
-﻿[
+[
   {"name": "assert", "signature": "assert(cond, [message])", "doc": "Fails the program if `cond` is falsy."},
   {"name": "await_bit", "signature": "await_bit() -> bool", "doc": "Parks the worker until the next single bit (MSB first) arrives on the current channel."},
   {"name": "await_incoming", "signature": "await_incoming() -> value", "doc": "Parks the worker on the current channel's condvar until a message arrives (no polling). Ends the worker when closed and drained."},

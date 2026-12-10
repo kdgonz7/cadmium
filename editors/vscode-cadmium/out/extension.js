@@ -35,7 +35,7 @@ function loadStdlib(context) {
 
   for (const file of candidates) {
     try {
-      const raw = fs.readFileSync(file, "utf8");
+      const raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         return parsed.filter(
@@ -47,10 +47,32 @@ function loadStdlib(context) {
         );
       }
     } catch {
-      // try next candidate
+      // fall through to next candidate
     }
   }
   return [];
+}
+
+function groupNamespaces(entries) {
+  const map = new Map();
+  for (const b of entries) {
+    const dot = b.name.indexOf(".");
+    if (dot > 0) {
+      const ns = b.name.slice(0, dot);
+      const list = map.get(ns);
+      if (list) {
+        list.push(b);
+      } else {
+        map.set(ns, [b]);
+      }
+    }
+  }
+  return map;
+}
+
+function namespaceDoc(ns, nsEntries) {
+  const lines = nsEntries.map((b) => `- \`${b.signature}\` — ${b.doc}`);
+  return `**\`cadm.${ns}\` namespace**\n\n${lines.join("\n")}`;
 }
 
 function makeItem(label, kind, detail, doc, insertSnippet, sortText, filterText) {
@@ -73,7 +95,7 @@ function makeItem(label, kind, detail, doc, insertSnippet, sortText, filterText)
 
 function provideCadmSubCompletions(entries, prefixWithDot) {
   const items = [];
-  const subNamespaces = new Set();
+  const subNamespaces = new Map();
   for (const b of entries) {
     if (!b.name.startsWith(prefixWithDot)) {
       continue;
@@ -93,7 +115,12 @@ function provideCadmSubCompletions(entries, prefixWithDot) {
       );
     } else {
       const sub = rest.slice(0, dot);
-      subNamespaces.add(sub);
+      const list = subNamespaces.get(sub);
+      if (list) {
+        list.push(b);
+      } else {
+        subNamespaces.set(sub, [b]);
+      }
       items.push(
         makeItem(
           rest,
@@ -107,13 +134,14 @@ function provideCadmSubCompletions(entries, prefixWithDot) {
       );
     }
   }
-  for (const sub of Array.from(subNamespaces).sort()) {
+  for (const sub of Array.from(subNamespaces.keys()).sort()) {
+    const subEntries = subNamespaces.get(sub) || [];
     items.push(
       makeItem(
         sub,
         vscode.CompletionItemKind.Module,
         `cadm.${prefixWithDot}${sub} namespace`,
-        `Sub-namespace \`${prefixWithDot}${sub}\`.`,
+        namespaceDoc(`${prefixWithDot}${sub}`, subEntries),
         undefined,
         `1_${sub}`
       )
@@ -162,7 +190,7 @@ function activate(context) {
 
         if (/\bcadm\.[A-Za-z0-9_]*$/.test(linePrefix)) {
           const items = [];
-          const namespaces = new Set();
+          const nsMap = groupNamespaces(entries);
           for (const b of entries) {
             const dot = b.name.indexOf(".");
             if (dot === -1) {
@@ -177,8 +205,6 @@ function activate(context) {
                 )
               );
             } else {
-              const ns = b.name.slice(0, dot);
-              namespaces.add(ns);
               items.push(
                 makeItem(
                   b.name,
@@ -192,13 +218,14 @@ function activate(context) {
               );
             }
           }
-          for (const ns of Array.from(namespaces).sort()) {
+          for (const ns of Array.from(nsMap.keys()).sort()) {
+            const nsEntries = nsMap.get(ns) || [];
             items.push(
               makeItem(
                 ns,
                 vscode.CompletionItemKind.Module,
-                `cadm.${ns} namespace`,
-                `Standard library module \`${ns}\`.`,
+                `cadm.${ns} namespace (${nsEntries.length} functions)`,
+                namespaceDoc(ns, nsEntries),
                 undefined,
                 `1_${ns}`
               )
@@ -228,19 +255,47 @@ function activate(context) {
         }
 
         const items = [];
-        for (const kw of KEYWORDS) {
+        const nsMap = groupNamespaces(entries);
+        const nsList = Array.from(nsMap.keys()).sort();
+
+        items.push(
+          makeItem(
+            "cadm",
+            vscode.CompletionItemKind.Module,
+            "Cadmium standard library root",
+            `Available namespaces: ${nsList.map((n) => `\`cadm.${n}\``).join(", ")}`,
+            undefined,
+            "0_cadm"
+          )
+        );
+
+        for (const ns of nsList) {
+          const nsEntries = nsMap.get(ns) || [];
           items.push(
             makeItem(
-              kw,
-              kw === "cadm"
-                ? vscode.CompletionItemKind.Module
-                : vscode.CompletionItemKind.Keyword,
-              "keyword",
-              ""
+              `cadm.${ns}`,
+              vscode.CompletionItemKind.Module,
+              `cadm.${ns} namespace (${nsEntries.length} functions)`,
+              namespaceDoc(ns, nsEntries),
+              undefined,
+              `1_cadm.${ns}`,
+              `cadm.${ns}`
             )
           );
         }
+
         for (const b of entries) {
+          items.push(
+            makeItem(
+              `cadm.${b.name}`,
+              vscode.CompletionItemKind.Function,
+              b.signature,
+              b.doc,
+              `cadm.${b.name}($1)`,
+              `2_cadm.${b.name}`,
+              `cadm.${b.name}`
+            )
+          );
           if (!b.name.includes(".")) {
             items.push(
               makeItem(
@@ -248,43 +303,124 @@ function activate(context) {
                 vscode.CompletionItemKind.Function,
                 b.signature,
                 b.doc,
-                `${b.name}($1)`
+                `${b.name}($1)`,
+                `3_${b.name}`
               )
             );
           }
         }
+
+        for (const kw of KEYWORDS) {
+          if (kw === "cadm") {
+            continue;
+          }
+          items.push(
+            makeItem(
+              kw,
+              vscode.CompletionItemKind.Keyword,
+              "keyword",
+              "",
+              undefined,
+              `4_${kw}`
+            )
+          );
+        }
+
         return items;
       },
     },
     ".",
-    "#"
+    "#",
+    " "
   );
 
   const hoverProvider = vscode.languages.registerHoverProvider("cadmium", {
     provideHover(document, position) {
-      const range = document.getWordRangeAtPosition(
+      const chainRange = document.getWordRangeAtPosition(
         position,
         /[A-Za-z_][A-Za-z0-9_.]*/
       );
-      if (!range) {
-        return undefined;
-      }
-      const token = document.getText(range);
-      const normalized = token.startsWith("cadm.") ? token.slice(5) : token;
-      const matches = entries.filter(
-        (b) => b.name === normalized || b.name.endsWith(`.${normalized}`)
+      const wordRange = document.getWordRangeAtPosition(
+        position,
+        /[A-Za-z_][A-Za-z0-9_]*/
       );
-      if (matches.length === 0) {
+      if (!chainRange && !wordRange) {
         return undefined;
       }
-      const md = new vscode.MarkdownString();
-      for (const m of matches) {
-        md.appendCodeblock(m.signature, "cadmium");
-        if (m.doc) {
-          md.appendMarkdown(`${m.doc}\n\n`);
+
+      const lineText = document.lineAt(position.line).text;
+      const chain =
+        chainRange && wordRange
+          ? lineText.slice(chainRange.start.character, wordRange.end.character)
+          : chainRange
+            ? document.getText(chainRange)
+            : "";
+      const word = wordRange ? document.getText(wordRange) : "";
+      const hoverRange =
+        chainRange && wordRange
+          ? new vscode.Range(chainRange.start, wordRange.end)
+          : chainRange || wordRange;
+
+      if (chain === "cadm") {
+        const nsMap = groupNamespaces(entries);
+        const nsNames = Array.from(nsMap.keys()).sort();
+        const topLevelCount = entries.filter((b) => !b.name.includes(".")).length;
+        const md = new vscode.MarkdownString();
+        md.appendMarkdown(
+          `**\`cadm\` standard library** (${entries.length} builtins)\n\n` +
+            `Namespaces: ${nsNames.map((n) => `\`cadm.${n}\``).join(", ")}\n\n` +
+            `Top-level functions: ${topLevelCount}`
+        );
+        return new vscode.Hover(md, hoverRange);
+      }
+
+      const normalized = chain.startsWith("cadm.") ? chain.slice(5) : chain;
+      if (normalized) {
+        const exact = entries.find((b) => b.name === normalized);
+        if (exact) {
+          const md = new vscode.MarkdownString();
+          md.appendCodeblock(exact.signature, "cadmium");
+          if (exact.doc) {
+            md.appendMarkdown(exact.doc);
+          }
+          return new vscode.Hover(md, hoverRange);
+        }
+
+        const nsPrefix = `${normalized}.`;
+        const nsMatches = entries.filter((b) => b.name.startsWith(nsPrefix));
+        if (nsMatches.length > 0) {
+          const md = new vscode.MarkdownString(
+            namespaceDoc(normalized, nsMatches)
+          );
+          return new vscode.Hover(md, hoverRange);
         }
       }
-      return new vscode.Hover(md, range);
+
+      if (word) {
+        const methodMatches = entries.filter((b) => {
+          if (b.name === word) {
+            return true;
+          }
+          const dot = b.name.indexOf(".");
+          return (
+            dot > 0 &&
+            METHOD_TYPES.has(b.name.slice(0, dot)) &&
+            b.name.slice(dot + 1) === word
+          );
+        });
+        if (methodMatches.length > 0) {
+          const md = new vscode.MarkdownString();
+          for (const m of methodMatches) {
+            md.appendCodeblock(m.signature, "cadmium");
+            if (m.doc) {
+              md.appendMarkdown(`${m.doc}\n\n`);
+            }
+          }
+          return new vscode.Hover(md, wordRange || chainRange);
+        }
+      }
+
+      return undefined;
     },
   });
 

@@ -17,7 +17,7 @@ Provides syntax highlighting, standard library autocomplete, and hover documenta
 If you extend the Cadmium standard library in Rust, regenerate `stdlib.json`:
 
 ```sh
-cargo run -p cadmium -- stdlib --json > editors/vscode-cadmium/stdlib.json
+cargo run -p cadmium -- stdlib --json -o editors/vscode-cadmium/stdlib.json
 ```
 
 Or point `cadmium.stdlibPath` in VS Code settings to your custom `stdlib.json`.

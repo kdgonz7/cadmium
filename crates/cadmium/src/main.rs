@@ -16,7 +16,7 @@ Usage:
   cadmium compile <file.cadm> [-o <out.cdmv>]
   cadmium disasm <file.cadm | file.cdmv>
   cadmium ini <file.ini> [--workers N] [--exec thread|round_robin|lottery] [--bench]
-  cadmium stdlib [--json]
+  cadmium stdlib [--json] [-o <out>]
   cadmium help"
     );
 }
@@ -176,18 +176,36 @@ fn cmd_ini(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_stdlib(args: &[String]) -> Result<(), String> {
-    let json = match args {
-        [] => false,
-        [flag] if flag == "--json" => true,
-        [other, ..] => return Err(format!("unknown argument {other:?}")),
-    };
-    let lib = default_stdlib();
-    if json {
-        print!("{}", lib.to_json());
-    } else {
-        for b in lib.iter() {
-            println!("{:<22} {:<32} {}", b.name, b.sig, b.doc);
+    let mut json = false;
+    let mut out: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json = true,
+            "-o" | "--output" => {
+                i += 1;
+                let val = args.get(i).ok_or("-o requires an output path")?;
+                out = Some(PathBuf::from(val));
+            }
+            other => return Err(format!("unknown argument {other:?}")),
         }
+        i += 1;
+    }
+    let lib = default_stdlib();
+    let content = if json {
+        lib.to_json()
+    } else {
+        let mut s = String::new();
+        for b in lib.iter() {
+            s.push_str(&format!("{:<22} {:<32} {}\n", b.name, b.sig, b.doc));
+        }
+        s
+    };
+    if let Some(path) = out {
+        std::fs::write(&path, content.as_bytes())
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    } else {
+        print!("{content}");
     }
     Ok(())
 }
