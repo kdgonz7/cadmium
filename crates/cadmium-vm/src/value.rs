@@ -37,6 +37,7 @@ pub struct NamespaceObj {
     pub full_path: String,
     pub doc: String,
     pub members: RwLock<BTreeMap<String, Value>>,
+    pub docs: RwLock<BTreeMap<String, (String, String)>>,
 }
 
 impl NamespaceObj {
@@ -80,6 +81,7 @@ impl NamespaceObj {
                     full_path: format!("{}.{name}", self.full_path),
                     doc: doc.to_string(),
                     members: RwLock::new(BTreeMap::new()),
+                    docs: RwLock::new(BTreeMap::new()),
                 });
                 g.insert(name.to_string(), Value::Namespace(ns.clone()));
                 Ok(ns)
@@ -87,22 +89,41 @@ impl NamespaceObj {
         }
     }
 
+    fn insert_member(&self, leaf: &str, val: Value, sig: Option<&str>, doc: Option<&str>) {
+        self.members
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(leaf.to_string(), val);
+        if sig.is_some() || doc.is_some() {
+            let s = sig.unwrap_or(leaf).to_string();
+            let d = doc.unwrap_or("").to_string();
+            self.docs
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(leaf.to_string(), (s, d));
+        }
+    }
+
     /// Defines a member (function, closure, or value) at `path` under `self`, creating intermediate namespaces.
     pub fn define(&self, path: &str, val: Value) -> VmResult<Value> {
+        self.define_with_doc(path, val, None, None)
+    }
+
+    /// Defines a member with optional signature and documentation metadata for stdlib introspection.
+    pub fn define_with_doc(
+        &self,
+        path: &str,
+        val: Value,
+        sig: Option<&str>,
+        doc: Option<&str>,
+    ) -> VmResult<Value> {
         Self::validate_segment(path, "define")?;
         if let Some((prefix, leaf)) = path.rsplit_once('.') {
             Self::validate_segment(leaf, "define")?;
             let target = self.ensure_namespace(prefix, "")?;
-            target
-                .members
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(leaf.to_string(), val.clone());
+            target.insert_member(leaf, val.clone(), sig, doc);
         } else {
-            self.members
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(path.to_string(), val.clone());
+            self.insert_member(path, val.clone(), sig, doc);
         }
         Ok(val)
     }
@@ -121,6 +142,101 @@ impl NamespaceObj {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(name)
+    }
+
+    /// Collects `(dotted_path, signature, doc)` entries across all live functions and nested namespaces.
+    pub fn collect_entries(&self, prefix: &str, out: &mut Vec<(String, String, String)>) {
+        let members = self.members.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let docs = self.docs.read().unwrap_or_else(|e| e.into_inner()).clone();
+        for (name, val) in &members {
+            let full = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}.{name}")
+            };
+            match val {
+                Value::Namespace(child) => child.collect_entries(&full, out),
+                Value::NativeFn(b) => out.push((full, b.sig.clone(), b.doc.clone())),
+                _ => {
+                    let (sig, doc) = docs
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| (full.clone(), String::new()));
+                    out.push((full, sig, doc));
+                }
+            }
+        }
+    }
+
+    /// Serializes this live namespace tree into the hierarchical `stdlib.json` schema.
+    pub fn to_json(&self) -> String {
+        use crate::stdlib::json_esc;
+
+        fn write_ns(ns: &NamespaceObj, indent: usize, out: &mut String) {
+            let pad = "  ".repeat(indent);
+            let pad1 = "  ".repeat(indent + 1);
+            let pad2 = "  ".repeat(indent + 2);
+            let members = ns.members.read().unwrap_or_else(|e| e.into_inner()).clone();
+            let docs = ns.docs.read().unwrap_or_else(|e| e.into_inner()).clone();
+
+            let mut fns: Vec<(String, String, String)> = Vec::new();
+            let mut children: Vec<(String, Arc<NamespaceObj>)> = Vec::new();
+            for (name, val) in members {
+                match val {
+                    Value::Namespace(child) => children.push((name, child)),
+                    Value::NativeFn(b) => fns.push((name, b.sig.clone(), b.doc.clone())),
+                    _ => {
+                        let (sig, doc) = docs
+                            .get(&name)
+                            .cloned()
+                            .unwrap_or_else(|| (name.clone(), String::new()));
+                        fns.push((name, sig, doc));
+                    }
+                }
+            }
+
+            out.push_str("{\n");
+            out.push_str(&format!("{pad1}\"name\": \"{}\",\n", json_esc(&ns.name)));
+            out.push_str(&format!("{pad1}\"doc\": \"{}\",\n", json_esc(&ns.doc)));
+            if fns.is_empty() {
+                out.push_str(&format!("{pad1}\"functions\": [],\n"));
+            } else {
+                out.push_str(&format!("{pad1}\"functions\": [\n"));
+                let total_fns = fns.len();
+                for (i, (name, sig, doc)) in fns.into_iter().enumerate() {
+                    let comma = if i + 1 < total_fns { "," } else { "" };
+                    out.push_str(&format!(
+                        "{pad2}{{\"name\": \"{}\", \"signature\": \"{}\", \"doc\": \"{}\"}}{comma}\n",
+                        json_esc(&name),
+                        json_esc(&sig),
+                        json_esc(&doc)
+                    ));
+                }
+                out.push_str(&format!("{pad1}],\n"));
+            }
+            if children.is_empty() {
+                out.push_str(&format!("{pad1}\"namespaces\": {{}}\n"));
+            } else {
+                out.push_str(&format!("{pad1}\"namespaces\": {{\n"));
+                let total = children.len();
+                for (i, (cname, child)) in children.into_iter().enumerate() {
+                    out.push_str(&format!("{pad2}\"{}\": ", json_esc(&cname)));
+                    write_ns(&child, indent + 2, out);
+                    if i + 1 < total {
+                        out.push_str(",\n");
+                    } else {
+                        out.push('\n');
+                    }
+                }
+                out.push_str(&format!("{pad1}}}\n"));
+            }
+            out.push_str(&format!("{pad}}}"));
+        }
+
+        let mut out = String::new();
+        write_ns(self, 0, &mut out);
+        out.push('\n');
+        out
     }
 }
 

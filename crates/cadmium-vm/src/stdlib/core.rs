@@ -106,9 +106,17 @@ impl StdModule for CoreModule {
             };
             ctx.rt.root.ensure_namespace(p, doc).map(Value::Namespace)
         });
-        lib.register("define", Arity::Exactly(2), "define(path, value) -> value", "Defines a builtin function or value at path under cadm (creating intermediate namespaces).", |ctx, a| {
+        lib.register("define", Arity::Range(2, 4), "define(path, value, [sig, doc]) -> value", "Defines a builtin function or value at path under cadm (creating intermediate namespaces).", |ctx, a| {
             let p = arg_str(a, 0, "define")?;
-            ctx.rt.root.define(p, a[1].clone())
+            let sig = match opt(a, 2) {
+                None => None,
+                Some(_) => Some(arg_str(a, 2, "define sig")?),
+            };
+            let doc = match opt(a, 3) {
+                None => None,
+                Some(_) => Some(arg_str(a, 3, "define doc")?),
+            };
+            ctx.rt.root.define_with_doc(p, a[1].clone(), sig, doc)
         });
     }
 }

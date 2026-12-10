@@ -442,14 +442,24 @@ impl Interp {
                 ns.ensure_namespace(path, doc).map(Value::Namespace)
             }
             "define" => {
-                if args.len() != 2 {
-                    return Err(VmError::rt(format!("`define` takes 2 arguments, got {}", args.len())));
+                if !(2..=4).contains(&args.len()) {
+                    return Err(VmError::rt(format!("`define` takes 2 to 4 arguments, got {}", args.len())));
                 }
                 let path = match &args[0] {
                     Value::Str(s) => s.as_ref(),
                     other => return Err(VmError::rt(format!("define: expected str, got {}", other.type_name()))),
                 };
-                ns.define(path, args[1].clone())
+                let sig = match args.get(2) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Str(s)) => Some(s.as_ref()),
+                    Some(other) => return Err(VmError::rt(format!("define sig: expected str, got {}", other.type_name()))),
+                };
+                let doc = match args.get(3) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Str(s)) => Some(s.as_ref()),
+                    Some(other) => return Err(VmError::rt(format!("define doc: expected str, got {}", other.type_name()))),
+                };
+                ns.define_with_doc(path, args[1].clone(), sig, doc)
             }
             "keys" => {
                 if !args.is_empty() {

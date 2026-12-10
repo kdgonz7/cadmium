@@ -109,7 +109,7 @@ pub struct Namespace {
     pub children: BTreeMap<String, Namespace>,
 }
 
-fn json_esc(s: &str) -> String {
+pub(crate) fn json_esc(s: &str) -> String {
     let mut o = String::new();
     for c in s.chars() {
         match c {
@@ -230,6 +230,7 @@ impl Namespace {
             full_path: full_path.to_string(),
             doc: self.doc.clone(),
             members: RwLock::new(members),
+            docs: RwLock::new(BTreeMap::new()),
         })
     }
 

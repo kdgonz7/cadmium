@@ -84,6 +84,34 @@ fn await_value(ctx: &Ctx<'_>, ch: &Arc<VmChannel>) -> VmResult<Value> {
     }
 }
 
+fn make_recv_ok(ok: bool, val: Value) -> Value {
+    let mut m = std::collections::BTreeMap::new();
+    m.insert("ok".to_string(), Value::Bool(ok));
+    m.insert("value".to_string(), val);
+    Value::Map(Arc::new(m))
+}
+
+fn await_value_ok(ctx: &Ctx<'_>, ch: &Arc<VmChannel>) -> Value {
+    set_idle(ctx, false);
+    if let Some(v) = ch.chan.try_recv() {
+        ctx.rt.bump_activity();
+        return make_recv_ok(true, v);
+    }
+    if ch.chan.is_closed() {
+        return make_recv_ok(false, Value::Null);
+    }
+    set_idle(ctx, true);
+    let r = ch.chan.recv();
+    set_idle(ctx, false);
+    match r {
+        Ok(v) => {
+            ctx.rt.bump_activity();
+            make_recv_ok(true, v)
+        }
+        Err(_) => make_recv_ok(false, Value::Null),
+    }
+}
+
 fn await_bit(ctx: &Ctx<'_>, ch: &Arc<VmChannel>) -> VmResult<Value> {
     set_idle(ctx, false);
     match ch.chan.try_recv_bit() {
@@ -217,6 +245,10 @@ impl StdModule for ChanModule {
             ns.register("await_recv", Arity::Exactly(1), "await_recv(chan) -> value", "Blocks on the channel's condvar until a message arrives. Ends worker if closed and drained.", |ctx, a| {
                 let ch = arg_chan_recv(a, 0, "await_recv")?;
                 await_value(ctx, ch)
+            });
+            ns.register("recv_ok", Arity::Exactly(1), "recv_ok(chan) -> map", "Blocks until a message arrives or the channel closes; returns {ok: true, value} or {ok: false, value: null}.", |ctx, a| {
+                let ch = arg_chan_recv(a, 0, "recv_ok")?;
+                Ok(await_value_ok(ctx, ch))
             });
             ns.register("try_recv", Arity::Exactly(1), "try_recv(chan) -> value | null", "Takes a message if one is queued, otherwise null; never waits.", |ctx, a| {
                 let ch = arg_chan_recv(a, 0, "try_recv")?;

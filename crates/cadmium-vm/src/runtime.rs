@@ -269,4 +269,29 @@ impl Runtime {
     pub fn exec_for(&self, mode: &str) -> Option<Exec> {
         Exec::parse(mode)
     }
+
+    pub fn stdlib_to_json(&self) -> String {
+        self.root.to_json()
+    }
+
+    pub fn stdlib_entries(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        self.root.collect_entries("", &mut out);
+        out
+    }
+
+    /// Closes any still-open worker channels and waits briefly for background actor loops to exit.
+    pub fn shutdown(&self) {
+        let ws = std::mem::take(&mut *self.workers.lock().unwrap_or_else(|e| e.into_inner()));
+        for w in &ws {
+            w.channel.chan.close();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            if ws.iter().all(|w| w.done.load(Ordering::SeqCst)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
