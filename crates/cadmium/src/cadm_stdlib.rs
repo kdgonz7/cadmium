@@ -18,15 +18,16 @@ fn compiled_modules() -> &'static [(&'static str, Module)] {
         MODULES
             .iter()
             .map(|(name, src)| {
-                let m = cadmium_lang::compile(src)
-                    .unwrap_or_else(|e| panic!("failed to compile embedded stdlib `{name}.cadm`: {e}"));
+                let m = cadmium_lang::compile(src).unwrap_or_else(|e| {
+                    panic!("failed to compile embedded stdlib `{name}.cadm`: {e}")
+                });
                 (*name, m)
             })
             .collect()
     })
 }
 
-/// Runs the Cadmium-implemented Go-style standard library modules against `rt`.
+/// Runs the Cadmium standard library modules against `rt`.
 pub fn install_cadm_stdlib(rt: &Arc<Runtime>) -> Result<(), String> {
     for (name, m) in compiled_modules() {
         rt.run_module(m.clone())
