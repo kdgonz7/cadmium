@@ -1,4 +1,4 @@
 /target
 *.cdmv
-editors/vscode-cadmium/node_modules
+/vscode-cadmium/
 *.log

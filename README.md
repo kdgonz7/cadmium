@@ -8,9 +8,8 @@ Cadmium is a Rust-backed, channel-only programming language. There are no variab
 - [`crates/cadmium-ir`](crates/cadmium-ir): Stack- and cell-based IR, `ModuleBuilder` / `FunctionBuilder` (`InstructionSink`), structural `Module::verify()`, `Backend` trait, `CadmiumVmBackend` (`CDMV` binary bytecode), and `TextBackend` disassembler.
 - [`crates/cadmium-lang`](crates/cadmium-lang): Lexer, recursive-descent / precedence-climbing parser, constant-folding optimizer, and IR codegen.
 - [`crates/cadmium-vm`](crates/cadmium-vm): Stack VM, reference-counted `Shared` buffers vs copy-on-send `Bytes`, `Perf` stopwatches, and an extensible `Stdlib` (`StdModule` trait).
-- [`crates/cadmium-ini`](crates/cadmium-ini): Channel-backed multithreaded INI parser (`parse_parallel`) and the `ini.*` standard library module.
+- [`crates/cadmium-ini`](crates/cadmium-ini): Channel-backed multithreaded INI parser implemented in Cadmium (`ini.cadm`) and exposed via the `ini.*` standard library module.
 - [`crates/cadmium`](crates/cadmium): Umbrella library crate and `cadmium` CLI binary.
-- [`editors/vscode-cadmium`](editors/vscode-cadmium): VS Code extension with syntax highlighting, hover docs, and autocomplete generated from the Rust `Stdlib`.
 
 ## Quick Start
 
@@ -25,6 +24,7 @@ Run example programs with the CLI:
 ```sh
 cargo run -p cadmium -- run examples/hello.cadm
 cargo run -p cadmium -- run examples/channels.cadm
+cargo run -p cadmium -- run examples/pi_calculus.cadm
 cargo run -p cadmium -- run examples/ini_bench.cadm
 cargo run -p cadmium -- disasm examples/hello.cadm
 cargo run -p cadmium -- compile examples/hello.cadm -o hello.cdmv
@@ -88,10 +88,4 @@ impl StdModule for MyModule {
         );
     }
 }
-```
-
-Then regenerate VS Code autocomplete metadata with:
-
-```sh
-cargo run -p cadmium -- stdlib --json > editors/vscode-cadmium/stdlib.json
 ```
