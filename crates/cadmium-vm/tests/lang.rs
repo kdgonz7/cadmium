@@ -620,3 +620,40 @@ fn obj_module_supports_typed_objects_and_methods() {
     assert!(fails("let o = cadm.obj.new(\"A\"); cadm.obj.remove(o, \"__type__\");").contains("__type__"));
     assert!(fails("let o = cadm.obj.new(\"A\"); cadm.obj.call(o, \"nope\");").contains("not found"));
 }
+
+#[test]
+fn fs_and_path_modules_manage_files_and_dirs() {
+    let uniq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let src = format!(
+        r#"
+        let base = cadm.path.join(cadm.fs.temp_dir(), "cadm_fs_test_{uniq}");
+        let sub = cadm.path.join(base, "sub");
+        cadm.fs.mkdir(sub);
+        println(cadm.fs.exists(sub), " ", cadm.fs.is_dir(sub));
+
+        let f1 = cadm.path.join(sub, "hello.txt");
+        cadm.fs.write(f1, "hello");
+        cadm.fs.append(f1, " world");
+        println(cadm.fs.is_file(f1), " ", cadm.fs.read(f1));
+        println(cadm.bytes.len(cadm.fs.read_bytes(f1)), " ", cadm.fs.stat(f1).get("size"));
+
+        let f2 = cadm.path.join(sub, "copy.txt");
+        let copied = cadm.fs.copy(f1, f2);
+        let f3 = cadm.path.join(sub, "moved.txt");
+        cadm.fs.rename(f2, f3);
+        println(copied, " ", cadm.fs.list_dir(sub));
+        println(cadm.path.basename(f3), " ", cadm.path.ext(f3), " ", cadm.path.basename(cadm.path.dirname(f3)));
+
+        cadm.fs.remove(f1);
+        cadm.fs.remove_dir(base);
+        println(cadm.fs.exists(base));
+    "#
+    );
+    assert_eq!(
+        run(&src),
+        "true true\ntrue hello world\n11 11\n11 [\"hello.txt\", \"moved.txt\"]\nmoved.txt txt sub\nfalse\n"
+    );
+}

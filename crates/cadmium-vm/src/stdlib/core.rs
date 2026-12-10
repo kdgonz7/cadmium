@@ -98,9 +98,5 @@ impl StdModule for CoreModule {
         lib.register("clone", Arity::Exactly(1), "clone(value) -> value", "Deep-clones data structures (bytes, list, map) so the original remains usable after a move.", |_c, a| {
             Ok(a[0].deep_clone())
         });
-        lib.register("fs.read", Arity::Exactly(1), "fs.read(path) -> str", "Reads a UTF-8 text file.", |_c, a| {
-            let p = arg_str(a, 0, "fs.read")?;
-            std::fs::read_to_string(p).map(Value::str).map_err(|e| VmError::rt(format!("fs.read({p}): {e}")))
-        });
     }
 }

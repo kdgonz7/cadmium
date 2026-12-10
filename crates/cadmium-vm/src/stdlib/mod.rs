@@ -33,6 +33,7 @@
 mod chan;
 mod coll;
 mod core;
+mod fs;
 mod math;
 mod obj;
 mod perfmod;
@@ -186,6 +187,7 @@ pub fn default_modules() -> Vec<Box<dyn StdModule>> {
         Box::new(text::TextModule),
         Box::new(coll::CollModule),
         Box::new(obj::ObjModule),
+        Box::new(fs::FsModule),
         Box::new(perfmod::PerfModule),
     ]
 }
