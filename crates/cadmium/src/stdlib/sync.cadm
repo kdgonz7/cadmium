@@ -5,7 +5,7 @@ let ns = cadm.namespace("sync", "Go-style channel synchronization primitives.");
 ns.define(
     "mutex",
     || -> {
-        let ch = cadm.channel(1);
+        let ch = cadm.channel("queue", 1);
         ch.send(true);
         let m = cadm.obj.from(
             "Mutex",
@@ -37,7 +37,7 @@ ns.define(
     "semaphore",
     |permits| -> {
         cadm.assert(permits > 0, "sync.semaphore: permits must be > 0");
-        let ch = cadm.channel(permits);
+        let ch = cadm.channel("queue", permits);
         let i = 0;
         while i < permits {
             ch.send(true);
@@ -74,7 +74,7 @@ ns.define(
 ns.define(
     "wait_group",
     || -> {
-        let cmd = cadm.channel(256);
+        let cmd = cadm.channel("queue", 256);
         cmd.run_worker(|| -> {
             let count = 0;
             let waiters = cadm.list.new();
@@ -164,7 +164,7 @@ ns.define(
 ns.define(
     "once",
     || -> {
-        let cmd = cadm.channel(64);
+        let cmd = cadm.channel("queue", 64);
         cmd.run_worker(|| -> {
             let initialized = false;
             let cached = null;
@@ -219,7 +219,7 @@ ns.define(
 ns.define(
     "atomic",
     |initial| -> {
-        let cmd = cadm.channel(256);
+        let cmd = cadm.channel("queue", 256);
         let init_copy = cadm.clone(initial);
         cmd.run_worker(|| -> {
             let val = init_copy;
@@ -262,38 +262,36 @@ ns.define(
             }
             return null;
         });
-        return cadm.obj.from(
-            "Atomic",
-            cadm.map.new()
-                .set("get", || -> {
-                    return cadm.pi.request(cmd, cadm.map.new().set("op", "get"));
-                })
-                .set("set", |v| -> {
-                    return cadm.pi.request(cmd, cadm.map.new().set("op", "set").set("v", v));
-                })
-                .set("add", |delta| -> {
-                    return cadm.pi.request(cmd, cadm.map.new().set("op", "add").set("delta", delta));
-                })
-                .set("swap", |v| -> {
-                    return cadm.pi.request(cmd, cadm.map.new().set("op", "swap").set("v", v));
-                })
-                .set("compare_and_swap", |expected, desired| -> {
-                    let msg = cadm.map.new()
-                        .set("op", "cas")
-                        .set("expected", expected)
-                        .set("desired", desired);
-                    return cadm.pi.request(cmd, msg);
-                })
-                .set("update", |func| -> {
-                    return cadm.pi.request(cmd, cadm.map.new().set("op", "update").set("cb", func));
-                })
-                .set("close", || -> {
-                    if !cmd.is_closed() {
-                        return cadm.pi.request(cmd, cadm.map.new().set("op", "close"));
-                    }
-                    return true;
-                })
-        );
+        let m = cadm.map.new();
+        m = cadm.map.set(m, "get", || -> {
+            return cadm.pi.request(cmd, cadm.map.new().set("op", "get"));
+        });
+        m = cadm.map.set(m, "set", |v| -> {
+            return cadm.pi.request(cmd, cadm.map.new().set("op", "set").set("v", v));
+        });
+        m = cadm.map.set(m, "add", |delta| -> {
+            return cadm.pi.request(cmd, cadm.map.new().set("op", "add").set("delta", delta));
+        });
+        m = cadm.map.set(m, "swap", |v| -> {
+            return cadm.pi.request(cmd, cadm.map.new().set("op", "swap").set("v", v));
+        });
+        m = cadm.map.set(m, "compare_and_swap", |expected, desired| -> {
+            let msg = cadm.map.new()
+                .set("op", "cas")
+                .set("expected", expected)
+                .set("desired", desired);
+            return cadm.pi.request(cmd, msg);
+        });
+        m = cadm.map.set(m, "update", |func| -> {
+            return cadm.pi.request(cmd, cadm.map.new().set("op", "update").set("cb", func));
+        });
+        m = cadm.map.set(m, "close", || -> {
+            if !cmd.is_closed() {
+                return cadm.pi.request(cmd, cadm.map.new().set("op", "close"));
+            }
+            return true;
+        });
+        return cadm.obj.from("Atomic", m);
     },
     "sync.atomic(initial) -> Atomic",
     "Creates a concurrency-safe serialized atomic value cell backed by a channel actor."

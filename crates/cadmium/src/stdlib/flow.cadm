@@ -4,7 +4,7 @@ let ns = cadm.namespace("flow", "Go-style fan-in, fan-out, pipeline, worker pool
 
 fn from_list_impl(items) {
     let n = items.len();
-    let ch = cadm.channel(n + 1);
+    let ch = cadm.channel("queue", n + 1);
     let i = 0;
     while i < n {
         ch.send(cadm.clone(items.get(i)));
@@ -29,7 +29,7 @@ fn collect_impl(ch) {
 fn fan_in_impl(sources, cap) {
     cadm.assert(cap > 0, "flow.fan_in: capacity must be > 0");
     let n = sources.len();
-    let out = cadm.channel(cap);
+    let out = cadm.channel("queue", cap);
     if n == 0 {
         out.close();
     } else {
@@ -38,7 +38,7 @@ fn fan_in_impl(sources, cap) {
         let i = 0;
         while i < n {
             let src = sources.get(i);
-            let w = cadm.channel(1);
+            let w = cadm.channel("queue", 1);
             w.run_worker(|| -> {
                 while true {
                     let r = src.recv_ok();
@@ -52,7 +52,7 @@ fn fan_in_impl(sources, cap) {
             });
             i += 1;
         }
-        let closer = cadm.channel(1);
+        let closer = cadm.channel("queue", 1);
         closer.run_worker(|| -> {
             wg.wait();
             out.close();
@@ -89,12 +89,12 @@ fn fan_out_impl(source, n, cap) {
     let recvs = cadm.list.new();
     let i = 0;
     while i < n {
-        let ch = cadm.channel(cap);
+        let ch = cadm.channel("queue", cap);
         recvs = cadm.list.push(recvs, cadm.pi.receiver(ch));
         outs = cadm.list.push(outs, ch);
         i += 1;
     }
-    let disp = cadm.channel(1);
+    let disp = cadm.channel("queue", 1);
     disp.run_worker(|| -> {
         while true {
             let r = source.recv_ok();
@@ -135,12 +135,12 @@ fn distribute_impl(source, n, cap) {
     let recvs = cadm.list.new();
     let i = 0;
     while i < n {
-        let ch = cadm.channel(cap);
+        let ch = cadm.channel("queue", cap);
         recvs = cadm.list.push(recvs, cadm.pi.receiver(ch));
         outs = cadm.list.push(outs, ch);
         i += 1;
     }
-    let disp = cadm.channel(1);
+    let disp = cadm.channel("queue", 1);
     disp.run_worker(|| -> {
         let idx = 0;
         while true {
@@ -172,8 +172,8 @@ fn distribute_impl(source, n, cap) {
 }
 
 fn map_chan_impl(source, transform) {
-    let out = cadm.channel(64);
-    let w = cadm.channel(1);
+    let out = cadm.channel("queue", 64);
+    let w = cadm.channel("queue", 1);
     w.run_worker(|| -> {
         while true {
             let r = source.recv_ok();
@@ -189,8 +189,8 @@ fn map_chan_impl(source, transform) {
 }
 
 fn filter_chan_impl(source, pred) {
-    let out = cadm.channel(64);
-    let w = cadm.channel(1);
+    let out = cadm.channel("queue", 64);
+    let w = cadm.channel("queue", 1);
     w.run_worker(|| -> {
         while true {
             let r = source.recv_ok();
@@ -210,8 +210,8 @@ fn filter_chan_impl(source, pred) {
 
 fn batch_impl(source, size) {
     cadm.assert(size > 0, "flow.batch: size must be > 0");
-    let out = cadm.channel(64);
-    let w = cadm.channel(1);
+    let out = cadm.channel("queue", 64);
+    let w = cadm.channel("queue", 1);
     w.run_worker(|| -> {
         let buf = cadm.list.new();
         while true {
@@ -237,14 +237,14 @@ fn batch_impl(source, size) {
 fn worker_pool_impl(num_workers, handler, cap) {
     cadm.assert(num_workers > 0, "flow.worker_pool: num_workers must be > 0");
     cadm.assert(cap > 0, "flow.worker_pool: capacity must be > 0");
-    let jobs = cadm.channel(cap);
-    let results = cadm.channel(cap);
+    let jobs = cadm.channel("queue", cap);
+    let results = cadm.channel("queue", cap);
     let wg = cadm.sync.wait_group();
     wg.add(num_workers);
 
     let i = 0;
     while i < num_workers {
-        let w = cadm.channel(1);
+        let w = cadm.channel("queue", 1);
         w.run_worker(|| -> {
             while true {
                 let r = jobs.recv_ok();
@@ -259,7 +259,7 @@ fn worker_pool_impl(num_workers, handler, cap) {
         i += 1;
     }
 
-    let closer = cadm.channel(1);
+    let closer = cadm.channel("queue", 1);
     closer.run_worker(|| -> {
         wg.wait();
         results.close();
@@ -417,7 +417,7 @@ ns.define(
 ns.define(
     "pubsub",
     || -> {
-        let cmd = cadm.channel(256);
+        let cmd = cadm.channel("queue", 256);
         cmd.run_worker(|| -> {
             let subs = cadm.list.new();
             while true {
@@ -433,7 +433,7 @@ ns.define(
                 let env = r.value;
                 let op = env.payload.op;
                 if op == "sub" {
-                    let sub_ch = cadm.channel(env.payload.cap);
+                    let sub_ch = cadm.channel("queue", env.payload.cap);
                     subs = cadm.list.push(subs, sub_ch);
                     cadm.pi.reply(env, cadm.pi.receiver(sub_ch));
                 } else if op == "pub" {

@@ -3,6 +3,7 @@
 // 1. Overflow policies: mutex (drop newest) vs latest (drop oldest)
 let mx = cadm.channel("mutex");
 let lt = cadm.channel("latest");
+
 let i = 1;
 while i <= 5 {
     mx.send(i);

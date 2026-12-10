@@ -3,8 +3,8 @@
 let ns = cadm.namespace("context", "Go-style cancellation, deadline, and value contexts.");
 
 fn build_ctx(parent, ms) {
-    let cmd = cadm.channel(64);
-    let done = cadm.channel(1);
+    let cmd = cadm.channel("queue", 64);
+    let done = cadm.channel("queue", 1);
     cmd.run_worker(|| -> {
         let cancelled = false;
         let err = null;
@@ -45,7 +45,7 @@ fn build_ctx(parent, ms) {
     });
 
     if parent != null && parent.cancellable() {
-        let watcher = cadm.channel(1);
+        let watcher = cadm.channel("queue", 1);
         watcher.run_worker(|| -> {
             parent.wait();
             if !cmd.is_closed() {
@@ -60,7 +60,7 @@ fn build_ctx(parent, ms) {
     }
 
     if ms != null {
-        let timer = cadm.channel(1);
+        let timer = cadm.channel("queue", 1);
         timer.run_worker(|| -> {
             let elapsed = 0;
             while elapsed < ms {
@@ -130,7 +130,7 @@ fn build_ctx(parent, ms) {
 ns.define(
     "background",
     || -> {
-        let done = cadm.pi.receiver(cadm.channel(1));
+        let done = cadm.pi.receiver(cadm.channel("queue", 1));
         return cadm.obj.from(
             "Context",
             cadm.map.new()
