@@ -591,3 +591,32 @@ fn extended_string_and_collection_builtins() {
         "|hello world  |  hello world|\ntrue true\n3 -1\néll é null\n[\"a\", \"b\", \"c\"]\n[10, 99]\n[[\"a\", 1], [\"b\", 20], [\"c\", 3]]\n"
     );
 }
+
+#[test]
+fn obj_module_supports_typed_objects_and_methods() {
+    let src = r#"
+        fn make_counter(start) {
+            let o = cadm.obj.from("Counter", cadm.map.new().set("val", start));
+            o = cadm.obj.set(o, "inc", |self, by| -> cadm.obj.set(self, "val", cadm.obj.get(self, "val") + by));
+            o = cadm.obj.set(o, "get_val", |self| -> cadm.obj.get(self, "val", 0));
+            return o;
+        }
+        let c = make_counter(10);
+        println(cadm.obj.type(c), " ", cadm.obj.is(c, "Counter"), " ", cadm.obj.is(c, "Other"));
+        println(cadm.obj.get(c, "missing", 99), " ", cadm.obj.fields(c));
+        c = cadm.obj.call(c, "inc", 5);
+        c = cadm.obj.call(c, "inc", 7);
+        println(cadm.obj.call(c, "get_val"));
+        let c2 = cadm.obj.with(c, cadm.map.new().set("tag", "v1").set("__type__", "Hijack"));
+        println(cadm.obj.type(c2), " ", cadm.obj.get(c2, "tag"));
+        let c3 = cadm.obj.remove(c2, "tag");
+        println(cadm.obj.get(c3, "tag"));
+    "#;
+    assert_eq!(
+        run(src),
+        "Counter true false\n99 [\"get_val\", \"inc\", \"val\"]\n22\nCounter v1\nnull\n"
+    );
+    assert!(fails("let o = cadm.obj.new(\"A\"); cadm.obj.set(o, \"__type__\", \"B\");").contains("__type__"));
+    assert!(fails("let o = cadm.obj.new(\"A\"); cadm.obj.remove(o, \"__type__\");").contains("__type__"));
+    assert!(fails("let o = cadm.obj.new(\"A\"); cadm.obj.call(o, \"nope\");").contains("not found"));
+}

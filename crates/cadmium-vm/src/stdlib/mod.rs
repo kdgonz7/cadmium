@@ -34,6 +34,7 @@ mod chan;
 mod coll;
 mod core;
 mod math;
+mod obj;
 mod perfmod;
 mod pi;
 mod text;
@@ -184,6 +185,7 @@ pub fn default_modules() -> Vec<Box<dyn StdModule>> {
         Box::new(math::MathModule),
         Box::new(text::TextModule),
         Box::new(coll::CollModule),
+        Box::new(obj::ObjModule),
         Box::new(perfmod::PerfModule),
     ]
 }
@@ -247,6 +249,14 @@ pub fn arg_bytes<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a [u
     match args.get(i) {
         Some(Value::Bytes(b)) | Some(Value::Shared(b)) => Ok(b),
         Some(other) => Err(VmError::rt(format!("{what}: expected bytes, got {}", other.type_name()))),
+        None => Err(VmError::rt(format!("{what}: missing argument {}", i + 1))),
+    }
+}
+
+pub fn arg_map<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a Arc<BTreeMap<String, Value>>> {
+    match args.get(i) {
+        Some(Value::Map(m)) => Ok(m),
+        Some(other) => Err(VmError::rt(format!("{what}: expected map, got {}", other.type_name()))),
         None => Err(VmError::rt(format!("{what}: missing argument {}", i + 1))),
     }
 }
