@@ -1,0 +1,316 @@
+// Functional list and sequence combinators written in Cadmium (`cadm.iter`).
+
+let ns = cadm.namespace("iter", "Functional iteration, sorting, grouping, and aggregation helpers.");
+
+fn range_step_impl(start, end, step) {
+    cadm.assert(step != 0, "iter.range_step: step cannot be 0");
+    let out = cadm.list.new();
+    let i = start;
+    if step > 0 {
+        while i < end {
+            out = cadm.list.push(out, i);
+            i += step;
+        }
+    } else {
+        while i > end {
+            out = cadm.list.push(out, i);
+            i += step;
+        }
+    }
+    return out;
+}
+
+fn sort_by_impl(items, cmp) {
+    let n = items.len();
+    if n <= 1 {
+        return cadm.clone(items);
+    }
+    let mid = n / 2;
+    let left = sort_by_impl(items.slice(0, mid), cmp);
+    let right = sort_by_impl(items.slice(mid, n), cmp);
+    let out = cadm.list.new();
+    let li = 0;
+    let ri = 0;
+    let ll = left.len();
+    let rl = right.len();
+    while li < ll && ri < rl {
+        let a = left.get(li);
+        let b = right.get(ri);
+        if cmp(cadm.clone(a), cadm.clone(b)) <= 0 {
+            out = cadm.list.push(out, cadm.clone(a));
+            li += 1;
+        } else {
+            out = cadm.list.push(out, cadm.clone(b));
+            ri += 1;
+        }
+    }
+    while li < ll {
+        out = cadm.list.push(out, cadm.clone(left.get(li)));
+        li += 1;
+    }
+    while ri < rl {
+        out = cadm.list.push(out, cadm.clone(right.get(ri)));
+        ri += 1;
+    }
+    return out;
+}
+
+ns.define(
+    "range",
+    |start, end| -> {
+        return range_step_impl(start, end, 1);
+    },
+    "iter.range(start, end) -> list",
+    "Builds integers `[start, ..., end - 1]`."
+);
+
+ns.define(
+    "range_step",
+    range_step_impl,
+    "iter.range_step(start, end, step) -> list",
+    "Builds stepped integer range from `start` toward `end`."
+);
+
+ns.define(
+    "map",
+    |items, f| -> {
+        let out = cadm.list.new();
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            out = cadm.list.push(out, f(cadm.clone(items.get(i))));
+            i += 1;
+        }
+        return out;
+    },
+    "iter.map(list, fn) -> list",
+    "Transforms every element in `list` via `fn`."
+);
+
+ns.define(
+    "filter",
+    |items, pred| -> {
+        let out = cadm.list.new();
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            let elem = items.get(i);
+            if pred(cadm.clone(elem)) {
+                out = cadm.list.push(out, cadm.clone(elem));
+            }
+            i += 1;
+        }
+        return out;
+    },
+    "iter.filter(list, pred) -> list",
+    "Keeps elements of `list` for which `pred(elem)` is truthy."
+);
+
+ns.define(
+    "reduce",
+    |items, init, f| -> {
+        let acc = cadm.clone(init);
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            acc = f(acc, cadm.clone(items.get(i)));
+            i += 1;
+        }
+        return acc;
+    },
+    "iter.reduce(list, init, fn) -> value",
+    "Folds `list` from left to right starting with `init`."
+);
+
+ns.define(
+    "any",
+    |items, pred| -> {
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            if pred(cadm.clone(items.get(i))) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    },
+    "iter.any(list, pred) -> bool",
+    "Returns true if any element satisfies `pred`."
+);
+
+ns.define(
+    "all",
+    |items, pred| -> {
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            if !pred(cadm.clone(items.get(i))) {
+                return false;
+            }
+            i += 1;
+        }
+        return true;
+    },
+    "iter.all(list, pred) -> bool",
+    "Returns true if every element satisfies `pred`."
+);
+
+ns.define(
+    "find",
+    |items, pred| -> {
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            let elem = items.get(i);
+            if pred(cadm.clone(elem)) {
+                return cadm.clone(elem);
+            }
+            i += 1;
+        }
+        return null;
+    },
+    "iter.find(list, pred) -> value | null",
+    "Returns the first element matching `pred`, or null."
+);
+
+ns.define(
+    "zip",
+    |a, b| -> {
+        let n = cadm.math.min(a.len(), b.len());
+        let out = cadm.list.new();
+        let i = 0;
+        while i < n {
+            out = cadm.list.push(out, cadm.list.of(cadm.clone(a.get(i)), cadm.clone(b.get(i))));
+            i += 1;
+        }
+        return out;
+    },
+    "iter.zip(a, b) -> list",
+    "Pairs elements from `a` and `b` up to the shorter length."
+);
+
+ns.define(
+    "chunk",
+    |items, size| -> {
+        cadm.assert(size > 0, "iter.chunk: size must be > 0");
+        let out = cadm.list.new();
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            let end = cadm.math.min(i + size, n);
+            out = cadm.list.push(out, items.slice(i, end));
+            i += size;
+        }
+        return out;
+    },
+    "iter.chunk(list, size) -> list",
+    "Splits `list` into contiguous sublists of length up to `size`."
+);
+
+ns.define(
+    "flatten",
+    |lists| -> {
+        let out = cadm.list.new();
+        let i = 0;
+        let n = lists.len();
+        while i < n {
+            let sub = lists.get(i);
+            let k = 0;
+            let m = sub.len();
+            while k < m {
+                out = cadm.list.push(out, cadm.clone(sub.get(k)));
+                k += 1;
+            }
+            i += 1;
+        }
+        return out;
+    },
+    "iter.flatten(lists) -> list",
+    "Flattens one level of nested lists."
+);
+
+ns.define(
+    "unique",
+    |items| -> {
+        let out = cadm.list.new();
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            let elem = items.get(i);
+            if !out.contains(cadm.clone(elem)) {
+                out = cadm.list.push(out, cadm.clone(elem));
+            }
+            i += 1;
+        }
+        return out;
+    },
+    "iter.unique(list) -> list",
+    "Deduplicates elements while preserving first-seen order."
+);
+
+ns.define(
+    "sort",
+    |items| -> {
+        return sort_by_impl(items, |a, b| -> {
+            if a < b {
+                return -1;
+            }
+            if a > b {
+                return 1;
+            }
+            return 0;
+        });
+    },
+    "iter.sort(list) -> list",
+    "Merge-sorts elements in ascending natural order."
+);
+
+ns.define(
+    "sort_by",
+    sort_by_impl,
+    "iter.sort_by(list, cmp) -> list",
+    "Merge-sorts `list` using comparator `cmp(a, b) -> int`."
+);
+
+ns.define(
+    "group_by",
+    |items, key_fn| -> {
+        let groups = cadm.map.new();
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            let elem = items.get(i);
+            let k = cadm.to_str(key_fn(cadm.clone(elem)));
+            let bucket = groups.get(k);
+            if bucket == null {
+                bucket = cadm.list.new();
+            }
+            bucket = cadm.list.push(bucket, cadm.clone(elem));
+            groups = groups.set(k, bucket);
+            i += 1;
+        }
+        return groups;
+    },
+    "iter.group_by(list, key_fn) -> map",
+    "Groups elements into a map keyed by `to_str(key_fn(elem))`."
+);
+
+ns.define(
+    "sum",
+    |items| -> {
+        let n = items.len();
+        if n == 0 {
+            return 0;
+        }
+        let acc = items.get(0);
+        let i = 1;
+        while i < n {
+            acc = acc + items.get(i);
+            i += 1;
+        }
+        return acc;
+    },
+    "iter.sum(list) -> number",
+    "Sums numeric elements in `list` (0 if empty)."
+);

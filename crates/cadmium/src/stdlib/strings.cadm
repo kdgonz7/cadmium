@@ -1,0 +1,149 @@
+// Extended string processing helpers implemented in Cadmium (`cadm.strings`).
+
+let ns = cadm.namespace("strings", "Extended string utilities built in Cadmium.");
+
+fn repeat_to_width(pad_char, needed) {
+    cadm.assert(pad_char != "", "strings.pad: pad_char cannot be empty");
+    let ch = pad_char.char_at(0);
+    let pad = "";
+    let i = 0;
+    while i < needed {
+        pad = pad + ch;
+        i += 1;
+    }
+    return pad;
+}
+
+ns.define(
+    "pad_left",
+    |s, width, pad_char| -> {
+        let len = s.len();
+        if len >= width {
+            return s;
+        }
+        return repeat_to_width(pad_char, width - len) + s;
+    },
+    "strings.pad_left(s, width, pad_char) -> str",
+    "Pads `s` on the left up to `width` characters."
+);
+
+ns.define(
+    "pad_right",
+    |s, width, pad_char| -> {
+        let len = s.len();
+        if len >= width {
+            return s;
+        }
+        return s + repeat_to_width(pad_char, width - len);
+    },
+    "strings.pad_right(s, width, pad_char) -> str",
+    "Pads `s` on the right up to `width` characters."
+);
+
+ns.define(
+    "lines",
+    |s| -> {
+        return cadm.str.lines(s);
+    },
+    "strings.lines(s) -> list",
+    "Splits `s` into lines."
+);
+
+ns.define(
+    "words",
+    |s| -> {
+        let out = cadm.list.new();
+        let cur = "";
+        let i = 0;
+        let n = s.len();
+        while i < n {
+            let ch = s.char_at(i);
+            if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+                if cur != "" {
+                    out = cadm.list.push(out, cur);
+                    cur = "";
+                }
+            } else {
+                cur = cur + ch;
+            }
+            i += 1;
+        }
+        if cur != "" {
+            out = cadm.list.push(out, cur);
+        }
+        return out;
+    },
+    "strings.words(s) -> list",
+    "Splits `s` on ASCII whitespace into non-empty words."
+);
+
+ns.define(
+    "count",
+    |s, sub| -> {
+        cadm.assert(sub != "", "strings.count: substring cannot be empty");
+        let n = s.len();
+        let step = sub.len();
+        let total = 0;
+        let pos = 0;
+        while pos + step <= n {
+            let rest = s.slice(pos, n);
+            let idx = rest.index_of(sub);
+            if idx < 0 {
+                break;
+            }
+            total += 1;
+            pos = pos + idx + step;
+        }
+        return total;
+    },
+    "strings.count(s, sub) -> int",
+    "Counts non-overlapping occurrences of `sub` in `s`."
+);
+
+ns.define(
+    "reverse",
+    |s| -> {
+        let out = "";
+        let i = s.len() - 1;
+        while i >= 0 {
+            out = out + s.char_at(i);
+            i -= 1;
+        }
+        return out;
+    },
+    "strings.reverse(s) -> str",
+    "Reverses `s` by Unicode scalar characters."
+);
+
+ns.define(
+    "truncate",
+    |s, max_len, suffix| -> {
+        cadm.assert(max_len >= 0, "strings.truncate: max_len must be >= 0");
+        if s.len() <= max_len {
+            return s;
+        }
+        let s_len = suffix.len();
+        if max_len <= s_len {
+            return suffix.slice(0, max_len);
+        }
+        return s.slice(0, max_len - s_len) + suffix;
+    },
+    "strings.truncate(s, max_len, suffix) -> str",
+    "Truncates `s` to `max_len` characters, appending `suffix` when shortened."
+);
+
+ns.define(
+    "join_map",
+    |items, sep, func| -> {
+        let parts = cadm.list.new();
+        let i = 0;
+        let n = items.len();
+        while i < n {
+            parts = cadm.list.push(parts, cadm.to_str(func(cadm.clone(items.get(i)))));
+            i += 1;
+        }
+        return parts.join(sep);
+    },
+    "strings.join_map(list, sep, fn) -> str",
+    "Transforms elements with `fn` and joins them with `sep`."
+);

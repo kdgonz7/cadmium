@@ -1,0 +1,100 @@
+// Typed Result objects and retry helpers (`cadm.result`).
+
+let ns = cadm.namespace("result", "Go/Rust-style Result objects and retry helpers.");
+
+fn make_ok(value) {
+    let stored = cadm.clone(value);
+    return cadm.obj.from(
+        "Result",
+        cadm.map.new()
+            .set("ok", true)
+            .set("value", cadm.clone(stored))
+            .set("error", null)
+            .set("is_ok", || -> {
+                return true;
+            })
+            .set("is_err", || -> {
+                return false;
+            })
+            .set("unwrap", || -> {
+                return cadm.clone(stored);
+            })
+            .set("unwrap_or", |_def| -> {
+                return cadm.clone(stored);
+            })
+            .set("map", |func| -> {
+                return make_ok(func(cadm.clone(stored)));
+            })
+            .set("and_then", |func| -> {
+                return func(cadm.clone(stored));
+            })
+    );
+}
+
+fn make_err(message) {
+    let err_val = cadm.clone(message);
+    return cadm.obj.from(
+        "Result",
+        cadm.map.new()
+            .set("ok", false)
+            .set("value", null)
+            .set("error", cadm.clone(err_val))
+            .set("is_ok", || -> {
+                return false;
+            })
+            .set("is_err", || -> {
+                return true;
+            })
+            .set("unwrap", || -> {
+                cadm.assert(false, "Result.unwrap on err: " + cadm.to_str(err_val));
+                return null;
+            })
+            .set("unwrap_or", |def| -> {
+                return def;
+            })
+            .set("map", |_func| -> {
+                return make_err(err_val);
+            })
+            .set("and_then", |_func| -> {
+                return make_err(err_val);
+            })
+    );
+}
+
+ns.define(
+    "ok",
+    make_ok,
+    "result.ok(value) -> Result",
+    "Constructs a successful Result object."
+);
+
+ns.define(
+    "err",
+    make_err,
+    "result.err(message) -> Result",
+    "Constructs a failed Result object."
+);
+
+ns.define(
+    "retry",
+    |attempts, delay_ms, func| -> {
+        cadm.assert(attempts > 0, "result.retry: attempts must be > 0");
+        cadm.assert(delay_ms >= 0, "result.retry: delay_ms must be >= 0");
+        let last = null;
+        let attempt = 1;
+        while attempt <= attempts {
+            let res = func(attempt);
+            if res.is_ok() {
+                return res;
+            }
+            last = res;
+            if attempt < attempts && delay_ms > 0 {
+                cadm.sleep(delay_ms);
+            }
+            attempt += 1;
+        }
+        return last;
+    },
+    "result.retry(attempts, delay_ms, fn) -> Result",
+    "Retries `fn(attempt)` up to `attempts` times until it returns an ok Result."
+);

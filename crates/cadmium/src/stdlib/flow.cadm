@@ -1,0 +1,513 @@
+// Multi-channel / single-receiver fan architectures and concurrent pipelines (`cadm.flow`).
+
+let ns = cadm.namespace("flow", "Go-style fan-in, fan-out, pipeline, worker pool, and pub/sub concurrency.");
+
+fn from_list_impl(items) {
+    let n = items.len();
+    let ch = cadm.channel(n + 1);
+    let i = 0;
+    while i < n {
+        ch.send(cadm.clone(items.get(i)));
+        i += 1;
+    }
+    ch.close();
+    return cadm.pi.receiver(ch);
+}
+
+fn collect_impl(ch) {
+    let out = cadm.list.new();
+    while true {
+        let r = ch.recv_ok();
+        if !r.ok {
+            break;
+        }
+        out = cadm.list.push(out, r.value);
+    }
+    return out;
+}
+
+fn fan_in_impl(sources, cap) {
+    cadm.assert(cap > 0, "flow.fan_in: capacity must be > 0");
+    let n = sources.len();
+    let out = cadm.channel(cap);
+    if n == 0 {
+        out.close();
+    } else {
+        let wg = cadm.sync.wait_group();
+        wg.add(n);
+        let i = 0;
+        while i < n {
+            let src = sources.get(i);
+            let w = cadm.channel(1);
+            w.run_worker(|| -> {
+                while true {
+                    let r = src.recv_ok();
+                    if !r.ok {
+                        break;
+                    }
+                    out.send(r.value);
+                }
+                wg.done();
+                return null;
+            });
+            i += 1;
+        }
+        let closer = cadm.channel(1);
+        closer.run_worker(|| -> {
+            wg.wait();
+            out.close();
+            wg.close();
+            return null;
+        });
+    }
+    let recv_out = cadm.pi.receiver(out);
+    return cadm.obj.from(
+        "FlowFanIn",
+        cadm.map.new()
+            .set("out", recv_out)
+            .set("recv", || -> {
+                return recv_out.recv_ok();
+            })
+            .set("collect", || -> {
+                return collect_impl(recv_out);
+            })
+            .set("close_sources", || -> {
+                let i = 0;
+                while i < sources.len() {
+                    sources.get(i).close();
+                    i += 1;
+                }
+                return true;
+            })
+    );
+}
+
+fn fan_out_impl(source, n, cap) {
+    cadm.assert(n > 0, "flow.fan_out: receiver count must be > 0");
+    cadm.assert(cap > 0, "flow.fan_out: capacity must be > 0");
+    let outs = cadm.list.new();
+    let recvs = cadm.list.new();
+    let i = 0;
+    while i < n {
+        let ch = cadm.channel(cap);
+        recvs = cadm.list.push(recvs, cadm.pi.receiver(ch));
+        outs = cadm.list.push(outs, ch);
+        i += 1;
+    }
+    let disp = cadm.channel(1);
+    disp.run_worker(|| -> {
+        while true {
+            let r = source.recv_ok();
+            if !r.ok {
+                break;
+            }
+            let val = r.value;
+            let k = 0;
+            while k < outs.len() {
+                outs.get(k).send(cadm.clone(val));
+                k += 1;
+            }
+        }
+        let k = 0;
+        while k < outs.len() {
+            outs.get(k).close();
+            k += 1;
+        }
+        return null;
+    });
+    return cadm.obj.from(
+        "FlowFanOut",
+        cadm.map.new()
+            .set("outs", recvs)
+            .set("get", |idx| -> {
+                return recvs.get(idx);
+            })
+            .set("len", || -> {
+                return n;
+            })
+    );
+}
+
+fn distribute_impl(source, n, cap) {
+    cadm.assert(n > 0, "flow.distribute: receiver count must be > 0");
+    cadm.assert(cap > 0, "flow.distribute: capacity must be > 0");
+    let outs = cadm.list.new();
+    let recvs = cadm.list.new();
+    let i = 0;
+    while i < n {
+        let ch = cadm.channel(cap);
+        recvs = cadm.list.push(recvs, cadm.pi.receiver(ch));
+        outs = cadm.list.push(outs, ch);
+        i += 1;
+    }
+    let disp = cadm.channel(1);
+    disp.run_worker(|| -> {
+        let idx = 0;
+        while true {
+            let r = source.recv_ok();
+            if !r.ok {
+                break;
+            }
+            outs.get(idx).send(r.value);
+            idx = (idx + 1) % n;
+        }
+        let k = 0;
+        while k < outs.len() {
+            outs.get(k).close();
+            k += 1;
+        }
+        return null;
+    });
+    return cadm.obj.from(
+        "FlowDistribute",
+        cadm.map.new()
+            .set("outs", recvs)
+            .set("get", |idx| -> {
+                return recvs.get(idx);
+            })
+            .set("len", || -> {
+                return n;
+            })
+    );
+}
+
+fn map_chan_impl(source, transform) {
+    let out = cadm.channel(64);
+    let w = cadm.channel(1);
+    w.run_worker(|| -> {
+        while true {
+            let r = source.recv_ok();
+            if !r.ok {
+                break;
+            }
+            out.send(transform(r.value));
+        }
+        out.close();
+        return null;
+    });
+    return cadm.pi.receiver(out);
+}
+
+fn filter_chan_impl(source, pred) {
+    let out = cadm.channel(64);
+    let w = cadm.channel(1);
+    w.run_worker(|| -> {
+        while true {
+            let r = source.recv_ok();
+            if !r.ok {
+                break;
+            }
+            let v = r.value;
+            if pred(cadm.clone(v)) {
+                out.send(v);
+            }
+        }
+        out.close();
+        return null;
+    });
+    return cadm.pi.receiver(out);
+}
+
+fn batch_impl(source, size) {
+    cadm.assert(size > 0, "flow.batch: size must be > 0");
+    let out = cadm.channel(64);
+    let w = cadm.channel(1);
+    w.run_worker(|| -> {
+        let buf = cadm.list.new();
+        while true {
+            let r = source.recv_ok();
+            if !r.ok {
+                break;
+            }
+            buf = cadm.list.push(buf, r.value);
+            if buf.len() >= size {
+                out.send(buf);
+                buf = cadm.list.new();
+            }
+        }
+        if buf.len() > 0 {
+            out.send(buf);
+        }
+        out.close();
+        return null;
+    });
+    return cadm.pi.receiver(out);
+}
+
+fn worker_pool_impl(num_workers, handler, cap) {
+    cadm.assert(num_workers > 0, "flow.worker_pool: num_workers must be > 0");
+    cadm.assert(cap > 0, "flow.worker_pool: capacity must be > 0");
+    let jobs = cadm.channel(cap);
+    let results = cadm.channel(cap);
+    let wg = cadm.sync.wait_group();
+    wg.add(num_workers);
+
+    let i = 0;
+    while i < num_workers {
+        let w = cadm.channel(1);
+        w.run_worker(|| -> {
+            while true {
+                let r = jobs.recv_ok();
+                if !r.ok {
+                    break;
+                }
+                results.send(handler(r.value));
+            }
+            wg.done();
+            return null;
+        });
+        i += 1;
+    }
+
+    let closer = cadm.channel(1);
+    closer.run_worker(|| -> {
+        wg.wait();
+        results.close();
+        wg.close();
+        return null;
+    });
+
+    let recv_results = cadm.pi.receiver(results);
+    return cadm.obj.from(
+        "WorkerPool",
+        cadm.map.new()
+            .set("results", recv_results)
+            .set("submit", |job| -> {
+                return jobs.send(job);
+            })
+            .set("submit_all", |items| -> {
+                let k = 0;
+                while k < items.len() {
+                    jobs.send(cadm.clone(items.get(k)));
+                    k += 1;
+                }
+                return items.len();
+            })
+            .set("next", || -> {
+                return recv_results.recv_ok();
+            })
+            .set("close", || -> {
+                jobs.close();
+                return true;
+            })
+            .set("collect", || -> {
+                return collect_impl(recv_results);
+            })
+            .set("close_and_collect", || -> {
+                jobs.close();
+                return collect_impl(recv_results);
+            })
+    );
+}
+
+ns.define(
+    "from_list",
+    from_list_impl,
+    "flow.from_list(items) -> chan",
+    "Streams all elements of `items` into a closed receive-only channel."
+);
+
+ns.define(
+    "collect",
+    collect_impl,
+    "flow.collect(chan) -> list",
+    "Drains a channel via `recv_ok()` until closed and returns all items in a list."
+);
+
+ns.define(
+    "fan_in",
+    |sources| -> {
+        return fan_in_impl(sources, 64);
+    },
+    "flow.fan_in(sources) -> FlowFanIn",
+    "Multiplexes multiple source channels into a single receiver that closes when all sources end."
+);
+
+ns.define(
+    "fan_in_cap",
+    fan_in_impl,
+    "flow.fan_in_cap(sources, cap) -> FlowFanIn",
+    "Bounded-capacity multi-channel single-receiver fan-in multiplexer."
+);
+
+ns.define(
+    "fan_out",
+    |source, n| -> {
+        return fan_out_impl(source, n, 64);
+    },
+    "flow.fan_out(source, n) -> FlowFanOut",
+    "Broadcasts every message from `source` to `n` downstream channels."
+);
+
+ns.define(
+    "fan_out_cap",
+    fan_out_impl,
+    "flow.fan_out_cap(source, n, cap) -> FlowFanOut",
+    "Bounded-capacity broadcast fan-out across `n` downstream channels."
+);
+
+ns.define(
+    "distribute",
+    |source, n| -> {
+        return distribute_impl(source, n, 64);
+    },
+    "flow.distribute(source, n) -> FlowDistribute",
+    "Round-robin load-balances messages from `source` across `n` output channels."
+);
+
+ns.define(
+    "distribute_cap",
+    distribute_impl,
+    "flow.distribute_cap(source, n, cap) -> FlowDistribute",
+    "Bounded-capacity round-robin distributor across `n` output channels."
+);
+
+ns.define(
+    "map_chan",
+    map_chan_impl,
+    "flow.map_chan(source, transform) -> chan",
+    "Spawns a worker transforming each message from `source` into a new receive-only channel."
+);
+
+ns.define(
+    "filter_chan",
+    filter_chan_impl,
+    "flow.filter_chan(source, pred) -> chan",
+    "Spawns a worker forwarding only messages satisfying `pred`."
+);
+
+ns.define(
+    "batch",
+    batch_impl,
+    "flow.batch(source, size) -> chan",
+    "Groups messages from `source` into list batches of up to `size` items."
+);
+
+ns.define(
+    "pipeline",
+    |source, stages| -> {
+        let cur = source;
+        let i = 0;
+        while i < stages.len() {
+            cur = map_chan_impl(cur, stages.get(i));
+            i += 1;
+        }
+        return cur;
+    },
+    "flow.pipeline(source, stages) -> chan",
+    "Chains a sequence of stage transform functions across concurrent channels."
+);
+
+ns.define(
+    "worker_pool",
+    |num_workers, handler| -> {
+        return worker_pool_impl(num_workers, handler, 64);
+    },
+    "flow.worker_pool(num_workers, handler) -> WorkerPool",
+    "Spawns `num_workers` workers processing jobs and emitting results to `.results`."
+);
+
+ns.define(
+    "worker_pool_cap",
+    worker_pool_impl,
+    "flow.worker_pool_cap(num_workers, handler, cap) -> WorkerPool",
+    "Bounded-capacity concurrent worker pool."
+);
+
+ns.define(
+    "pubsub",
+    || -> {
+        let cmd = cadm.channel(256);
+        cmd.run_worker(|| -> {
+            let subs = cadm.list.new();
+            while true {
+                let r = cmd.recv_ok();
+                if !r.ok {
+                    let si = 0;
+                    while si < subs.len() {
+                        subs.get(si).close();
+                        si += 1;
+                    }
+                    break;
+                }
+                let env = r.value;
+                let op = env.payload.op;
+                if op == "sub" {
+                    let sub_ch = cadm.channel(env.payload.cap);
+                    subs = cadm.list.push(subs, sub_ch);
+                    cadm.pi.reply(env, cadm.pi.receiver(sub_ch));
+                } else if op == "pub" {
+                    let msg = env.payload.msg;
+                    let delivered = 0;
+                    let alive = cadm.list.new();
+                    let si = 0;
+                    while si < subs.len() {
+                        let sub = subs.get(si);
+                        if !sub.is_closed() {
+                            if sub.send(cadm.clone(msg)) {
+                                delivered += 1;
+                            }
+                            if !sub.is_closed() {
+                                alive = cadm.list.push(alive, sub);
+                            }
+                        }
+                        si += 1;
+                    }
+                    subs = alive;
+                    cadm.pi.reply(env, delivered);
+                } else if op == "count" {
+                    let alive = cadm.list.new();
+                    let si = 0;
+                    while si < subs.len() {
+                        let sub = subs.get(si);
+                        if !sub.is_closed() {
+                            alive = cadm.list.push(alive, sub);
+                        }
+                        si += 1;
+                    }
+                    subs = alive;
+                    cadm.pi.reply(env, subs.len());
+                } else if op == "close" {
+                    let si = 0;
+                    while si < subs.len() {
+                        subs.get(si).close();
+                        si += 1;
+                    }
+                    subs = cadm.list.new();
+                    cadm.pi.reply(env, true);
+                    cmd.close();
+                    break;
+                } else {
+                    cadm.pi.reply(env, null);
+                }
+            }
+            return null;
+        });
+
+        return cadm.obj.from(
+            "PubSub",
+            cadm.map.new()
+                .set("subscribe", || -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "sub").set("cap", 64));
+                })
+                .set("subscribe_cap", |cap| -> {
+                    cadm.assert(cap > 0, "pubsub.subscribe_cap: capacity must be > 0");
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "sub").set("cap", cap));
+                })
+                .set("publish", |msg| -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "pub").set("msg", msg));
+                })
+                .set("subscriber_count", || -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "count"));
+                })
+                .set("close", || -> {
+                    if !cmd.is_closed() {
+                        return cadm.pi.request(cmd, cadm.map.new().set("op", "close"));
+                    }
+                    return true;
+                })
+        );
+    },
+    "flow.pubsub() -> PubSub",
+    "Creates a multi-subscriber publish/subscribe broker backed by a channel actor."
+);

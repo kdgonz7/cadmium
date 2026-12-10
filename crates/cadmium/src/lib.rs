@@ -11,6 +11,9 @@ pub use cadmium_ir as ir;
 pub use cadmium_lang as lang;
 pub use cadmium_vm as vm;
 
+mod cadm_stdlib;
+pub use cadm_stdlib::install_cadm_stdlib;
+
 use cadmium_ir::{Backend, CadmiumVmBackend, Module, TextBackend};
 use cadmium_vm::{Runtime, RuntimeConfig, Stdlib};
 use std::sync::Arc;
@@ -48,13 +51,7 @@ pub fn run_bytecode(bytes: &[u8], cfg: RuntimeConfig) -> Result<Arc<Runtime>, St
 }
 
 pub fn run_module(module: Module, cfg: RuntimeConfig) -> Result<Arc<Runtime>, String> {
-    let rt = Runtime::new(module, default_stdlib(), cfg).map_err(|e| e.to_string())?;
-    rt.run().map_err(|e| e.to_string())?;
-    let errs = rt.worker_errors();
-    if !errs.is_empty() {
-        return Err(errs.join("; "));
-    }
-    Ok(rt)
+    run_with_bootstraps(module, &[], cfg)
 }
 
 /// Runs one or more Cadmium stdlib/bootstrap scripts against a live Runtime before running `main_src`.
@@ -64,15 +61,66 @@ pub fn bootstrap_and_run(
     cfg: RuntimeConfig,
 ) -> Result<Arc<Runtime>, String> {
     let main_mod = compile(main_src)?;
+    run_with_bootstraps(main_mod, bootstrap_srcs, cfg)
+}
+
+fn run_with_bootstraps(
+    main_mod: Module,
+    bootstrap_srcs: &[&str],
+    cfg: RuntimeConfig,
+) -> Result<Arc<Runtime>, String> {
     let rt = Runtime::new(main_mod, default_stdlib(), cfg).map_err(|e| e.to_string())?;
-    for src in bootstrap_srcs {
-        let m = compile(src)?;
-        rt.run_module(m).map_err(|e| e.to_string())?;
+    if let Err(e) = install_cadm_stdlib(&rt) {
+        rt.shutdown();
+        return Err(e);
     }
-    rt.run().map_err(|e| e.to_string())?;
+    for src in bootstrap_srcs {
+        let m = match compile(src) {
+            Ok(m) => m,
+            Err(e) => {
+                rt.shutdown();
+                return Err(e);
+            }
+        };
+        if let Err(e) = rt.run_module(m) {
+            rt.shutdown();
+            return Err(e.to_string());
+        }
+    }
+    let run_res = rt.run();
     let errs = rt.worker_errors();
+    rt.shutdown();
+    run_res.map_err(|e| e.to_string())?;
     if !errs.is_empty() {
         return Err(errs.join("; "));
     }
     Ok(rt)
+}
+
+fn initialized_stdlib_runtime() -> Result<Arc<Runtime>, String> {
+    let empty = compile("")?;
+    let rt = Runtime::new(empty, default_stdlib(), RuntimeConfig::default()).map_err(|e| e.to_string())?;
+    install_cadm_stdlib(&rt)?;
+    rt.shutdown();
+    Ok(rt)
+}
+
+/// Hierarchical JSON description covering both Rust-backed and Cadmium-bootstrapped stdlib namespaces.
+pub fn default_runtime_stdlib_json() -> String {
+    initialized_stdlib_runtime()
+        .map(|rt| rt.stdlib_to_json())
+        .unwrap_or_else(|_| default_stdlib().to_json())
+}
+
+/// Lists all stdlib entries (`path`, `signature`, `doc`) covering both Rust-backed and Cadmium-bootstrapped namespaces.
+pub fn default_runtime_stdlib_entries() -> Vec<(String, String, String)> {
+    initialized_stdlib_runtime()
+        .map(|rt| rt.stdlib_entries())
+        .unwrap_or_else(|_| {
+            default_stdlib()
+                .iter()
+                .into_iter()
+                .map(|(p, b)| (p, b.sig.clone(), b.doc.clone()))
+                .collect()
+        })
 }

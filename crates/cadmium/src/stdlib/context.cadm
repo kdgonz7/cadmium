@@ -1,0 +1,228 @@
+// Cooperative cancellation and timeout contexts (`cadm.context`).
+
+let ns = cadm.namespace("context", "Go-style cancellation, deadline, and value contexts.");
+
+fn build_ctx(parent, ms) {
+    let cmd = cadm.channel(64);
+    let done = cadm.channel(1);
+    cmd.run_worker(|| -> {
+        let cancelled = false;
+        let err = null;
+        while true {
+            let r = cmd.recv_ok();
+            if !r.ok {
+                if !cancelled {
+                    done.close();
+                }
+                break;
+            }
+            let env = r.value;
+            let op = env.payload.op;
+            if op == "cancel" {
+                if !cancelled {
+                    cancelled = true;
+                    err = env.payload.reason;
+                    done.close();
+                }
+                cadm.pi.reply(env, true);
+            } else if op == "is_cancelled" {
+                cadm.pi.reply(env, cancelled);
+            } else if op == "err" {
+                cadm.pi.reply(env, err);
+            } else if op == "close" {
+                if !cancelled {
+                    cancelled = true;
+                    done.close();
+                }
+                cadm.pi.reply(env, true);
+                cmd.close();
+                break;
+            } else {
+                cadm.pi.reply(env, null);
+            }
+        }
+        return null;
+    });
+
+    if parent != null && parent.cancellable() {
+        let watcher = cadm.channel(1);
+        watcher.run_worker(|| -> {
+            parent.wait();
+            if !cmd.is_closed() {
+                let reason = parent.err();
+                if reason == null {
+                    reason = "parent context cancelled";
+                }
+                cadm.pi.request(cmd, cadm.map.new().set("op", "cancel").set("reason", reason));
+            }
+            return null;
+        });
+    }
+
+    if ms != null {
+        let timer = cadm.channel(1);
+        timer.run_worker(|| -> {
+            let elapsed = 0;
+            while elapsed < ms {
+                if done.is_closed() || timer.is_closed() || cmd.is_closed() {
+                    break;
+                }
+                let step = cadm.math.min(10, ms - elapsed);
+                cadm.sleep(step);
+                elapsed += step;
+            }
+            if !done.is_closed() && !cmd.is_closed() {
+                cadm.pi.request(
+                    cmd,
+                    cadm.map.new()
+                        .set("op", "cancel")
+                        .set("reason", "context deadline exceeded")
+                );
+            }
+            return null;
+        });
+    }
+
+    let recv_done = cadm.pi.receiver(done);
+    return cadm.obj.from(
+        "Context",
+        cadm.map.new()
+            .set("cancellable", || -> {
+                return true;
+            })
+            .set("done", || -> {
+                return recv_done;
+            })
+            .set("cancel", |reason| -> {
+                if cmd.is_closed() {
+                    return true;
+                }
+                return cadm.pi.request(
+                    cmd,
+                    cadm.map.new().set("op", "cancel").set("reason", reason)
+                );
+            })
+            .set("is_cancelled", || -> {
+                if cmd.is_closed() {
+                    return true;
+                }
+                return cadm.pi.request(cmd, cadm.map.new().set("op", "is_cancelled"));
+            })
+            .set("err", || -> {
+                if cmd.is_closed() {
+                    return "context closed";
+                }
+                return cadm.pi.request(cmd, cadm.map.new().set("op", "err"));
+            })
+            .set("wait", || -> {
+                recv_done.recv_ok();
+                return true;
+            })
+            .set("value", |key| -> {
+                if parent != null {
+                    return parent.value(key);
+                }
+                return null;
+            })
+    );
+}
+
+ns.define(
+    "background",
+    || -> {
+        let done = cadm.pi.receiver(cadm.channel(1));
+        return cadm.obj.from(
+            "Context",
+            cadm.map.new()
+                .set("cancellable", || -> {
+                    return false;
+                })
+                .set("done", || -> {
+                    return done;
+                })
+                .set("is_cancelled", || -> {
+                    return false;
+                })
+                .set("err", || -> {
+                    return null;
+                })
+                .set("value", |_k| -> {
+                    return null;
+                })
+        );
+    },
+    "context.background() -> Context",
+    "Returns an empty, non-cancellable root context."
+);
+
+ns.define(
+    "with_cancel",
+    || -> {
+        return build_ctx(null, null);
+    },
+    "context.with_cancel() -> Context",
+    "Creates a manually cancellable context with a `.done()` channel."
+);
+
+ns.define(
+    "with_parent_cancel",
+    |parent| -> {
+        return build_ctx(parent, null);
+    },
+    "context.with_parent_cancel(parent) -> Context",
+    "Creates a cancellable child context that propagates cancellation from `parent`."
+);
+
+ns.define(
+    "with_timeout",
+    |ms| -> {
+        cadm.assert(ms >= 0, "context.with_timeout: duration must be >= 0");
+        return build_ctx(null, ms);
+    },
+    "context.with_timeout(ms) -> Context",
+    "Creates a context that cancels automatically after `ms` milliseconds."
+);
+
+ns.define(
+    "with_parent_timeout",
+    |parent, ms| -> {
+        cadm.assert(ms >= 0, "context.with_parent_timeout: duration must be >= 0");
+        return build_ctx(parent, ms);
+    },
+    "context.with_parent_timeout(parent, ms) -> Context",
+    "Creates a timeout child context linked to `parent`."
+);
+
+ns.define(
+    "with_value",
+    |parent, key, val| -> {
+        let stored = cadm.clone(val);
+        return cadm.obj.from(
+            "Context",
+            cadm.map.new()
+                .set("cancellable", || -> {
+                    return parent.cancellable();
+                })
+                .set("done", || -> {
+                    return parent.done();
+                })
+                .set("is_cancelled", || -> {
+                    return parent.is_cancelled();
+                })
+                .set("err", || -> {
+                    return parent.err();
+                })
+                .set("wait", || -> {
+                    return parent.wait();
+                })
+                .set("value", |k| -> {
+                    if k == key {
+                        return cadm.clone(stored);
+                    }
+                    return parent.value(k);
+                })
+        );
+    },
+    "context.with_value(parent, key, val) -> Context",
+    "Derives a child context carrying an immutable key/value association."
+);

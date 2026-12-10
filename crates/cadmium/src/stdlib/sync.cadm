@@ -1,0 +1,300 @@
+// Channel-backed synchronization primitives implemented in Cadmium (`cadm.sync`).
+
+let ns = cadm.namespace("sync", "Go-style channel synchronization primitives.");
+
+ns.define(
+    "mutex",
+    || -> {
+        let ch = cadm.channel(1);
+        ch.send(true);
+        let m = cadm.obj.from(
+            "Mutex",
+            cadm.map.new()
+                .set("lock", || -> {
+                    ch.await_recv();
+                    return true;
+                })
+                .set("unlock", || -> {
+                    return ch.send(true);
+                })
+                .set("try_lock", || -> {
+                    return ch.try_recv() != null;
+                })
+                .set("with_lock", |func| -> {
+                    ch.await_recv();
+                    let res = func();
+                    ch.send(true);
+                    return res;
+                })
+        );
+        return m;
+    },
+    "sync.mutex() -> Mutex",
+    "Creates a mutual-exclusion lock backed by a 1-slot token channel."
+);
+
+ns.define(
+    "semaphore",
+    |permits| -> {
+        cadm.assert(permits > 0, "sync.semaphore: permits must be > 0");
+        let ch = cadm.channel(permits);
+        let i = 0;
+        while i < permits {
+            ch.send(true);
+            i += 1;
+        }
+        return cadm.obj.from(
+            "Semaphore",
+            cadm.map.new()
+                .set("acquire", || -> {
+                    ch.await_recv();
+                    return true;
+                })
+                .set("release", || -> {
+                    return ch.send(true);
+                })
+                .set("try_acquire", || -> {
+                    return ch.try_recv() != null;
+                })
+                .set("available", || -> {
+                    return ch.len();
+                })
+                .set("with_permit", |func| -> {
+                    ch.await_recv();
+                    let res = func();
+                    ch.send(true);
+                    return res;
+                })
+        );
+    },
+    "sync.semaphore(permits) -> Semaphore",
+    "Creates a counting semaphore backed by a bounded token channel."
+);
+
+ns.define(
+    "wait_group",
+    || -> {
+        let cmd = cadm.channel(256);
+        cmd.run_worker(|| -> {
+            let count = 0;
+            let waiters = cadm.list.new();
+            while true {
+                let r = cmd.recv_ok();
+                if !r.ok {
+                    let wi = 0;
+                    while wi < waiters.len() {
+                        cadm.pi.reply(waiters.get(wi), false);
+                        wi += 1;
+                    }
+                    break;
+                }
+                let env = r.value;
+                let op = env.payload.op;
+                if op == "add" {
+                    let delta = env.payload.delta;
+                    count = count + delta;
+                    if count < 0 {
+                        count = 0;
+                    }
+                    cadm.pi.reply(env, count);
+                    if count == 0 && waiters.len() > 0 {
+                        let wi = 0;
+                        while wi < waiters.len() {
+                            cadm.pi.reply(waiters.get(wi), true);
+                            wi += 1;
+                        }
+                        waiters = cadm.list.new();
+                    }
+                } else if op == "wait" {
+                    if count <= 0 {
+                        cadm.pi.reply(env, true);
+                    } else {
+                        waiters = cadm.list.push(waiters, env);
+                    }
+                } else if op == "count" {
+                    cadm.pi.reply(env, count);
+                } else if op == "close" {
+                    cadm.pi.reply(env, true);
+                    let wi = 0;
+                    while wi < waiters.len() {
+                        cadm.pi.reply(waiters.get(wi), false);
+                        wi += 1;
+                    }
+                    cmd.close();
+                    break;
+                } else {
+                    cadm.pi.reply(env, null);
+                }
+            }
+            return null;
+        });
+        let add_fn = |delta| -> {
+            let msg = cadm.map.new().set("op", "add").set("delta", delta);
+            return cadm.pi.request(cmd, msg);
+        };
+        return cadm.obj.from(
+            "WaitGroup",
+            cadm.map.new()
+                .set("add", add_fn)
+                .set("done", || -> {
+                    let msg = cadm.map.new().set("op", "add").set("delta", -1);
+                    return cadm.pi.request(cmd, msg);
+                })
+                .set("wait", || -> {
+                    let msg = cadm.map.new().set("op", "wait");
+                    return cadm.pi.request(cmd, msg);
+                })
+                .set("count", || -> {
+                    let msg = cadm.map.new().set("op", "count");
+                    return cadm.pi.request(cmd, msg);
+                })
+                .set("close", || -> {
+                    if !cmd.is_closed() {
+                        let msg = cadm.map.new().set("op", "close");
+                        return cadm.pi.request(cmd, msg);
+                    }
+                    return true;
+                })
+        );
+    },
+    "sync.wait_group() -> WaitGroup",
+    "Creates a WaitGroup coordinated by a pi-calculus request/reply actor."
+);
+
+ns.define(
+    "once",
+    || -> {
+        let cmd = cadm.channel(64);
+        cmd.run_worker(|| -> {
+            let initialized = false;
+            let cached = null;
+            while true {
+                let r = cmd.recv_ok();
+                if !r.ok {
+                    break;
+                }
+                let env = r.value;
+                let op = env.payload.op;
+                if op == "do" {
+                    if !initialized {
+                        let func = env.payload.cb;
+                        cached = func();
+                        initialized = true;
+                    }
+                    cadm.pi.reply(env, cadm.clone(cached));
+                } else if op == "is_done" {
+                    cadm.pi.reply(env, initialized);
+                } else if op == "close" {
+                    cadm.pi.reply(env, true);
+                    cmd.close();
+                    break;
+                } else {
+                    cadm.pi.reply(env, null);
+                }
+            }
+            return null;
+        });
+        return cadm.obj.from(
+            "Once",
+            cadm.map.new()
+                .set("do", |func| -> {
+                    let msg = cadm.map.new().set("op", "do").set("cb", func);
+                    return cadm.pi.request(cmd, msg);
+                })
+                .set("is_done", || -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "is_done"));
+                })
+                .set("close", || -> {
+                    if !cmd.is_closed() {
+                        return cadm.pi.request(cmd, cadm.map.new().set("op", "close"));
+                    }
+                    return true;
+                })
+        );
+    },
+    "sync.once() -> Once",
+    "Ensures an initialization function runs at most once and caches its result."
+);
+
+ns.define(
+    "atomic",
+    |initial| -> {
+        let cmd = cadm.channel(256);
+        let init_copy = cadm.clone(initial);
+        cmd.run_worker(|| -> {
+            let val = init_copy;
+            while true {
+                let r = cmd.recv_ok();
+                if !r.ok {
+                    break;
+                }
+                let env = r.value;
+                let op = env.payload.op;
+                if op == "get" {
+                    cadm.pi.reply(env, cadm.clone(val));
+                } else if op == "set" {
+                    val = cadm.clone(env.payload.v);
+                    cadm.pi.reply(env, cadm.clone(val));
+                } else if op == "add" {
+                    val = val + env.payload.delta;
+                    cadm.pi.reply(env, cadm.clone(val));
+                } else if op == "swap" {
+                    let old = cadm.clone(val);
+                    val = cadm.clone(env.payload.v);
+                    cadm.pi.reply(env, old);
+                } else if op == "cas" {
+                    let matched = val == env.payload.expected;
+                    if matched {
+                        val = cadm.clone(env.payload.desired);
+                    }
+                    cadm.pi.reply(env, matched);
+                } else if op == "update" {
+                    let func = env.payload.cb;
+                    val = func(cadm.clone(val));
+                    cadm.pi.reply(env, cadm.clone(val));
+                } else if op == "close" {
+                    cadm.pi.reply(env, true);
+                    cmd.close();
+                    break;
+                } else {
+                    cadm.pi.reply(env, null);
+                }
+            }
+            return null;
+        });
+        return cadm.obj.from(
+            "Atomic",
+            cadm.map.new()
+                .set("get", || -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "get"));
+                })
+                .set("set", |v| -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "set").set("v", v));
+                })
+                .set("add", |delta| -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "add").set("delta", delta));
+                })
+                .set("swap", |v| -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "swap").set("v", v));
+                })
+                .set("compare_and_swap", |expected, desired| -> {
+                    let msg = cadm.map.new()
+                        .set("op", "cas")
+                        .set("expected", expected)
+                        .set("desired", desired);
+                    return cadm.pi.request(cmd, msg);
+                })
+                .set("update", |func| -> {
+                    return cadm.pi.request(cmd, cadm.map.new().set("op", "update").set("cb", func));
+                })
+                .set("close", || -> {
+                    if !cmd.is_closed() {
+                        return cadm.pi.request(cmd, cadm.map.new().set("op", "close"));
+                    }
+                    return true;
+                })
+        );
+    },
+    "sync.atomic(initial) -> Atomic",
+    "Creates a concurrency-safe serialized atomic value cell backed by a channel actor."
+);

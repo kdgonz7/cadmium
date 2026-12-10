@@ -1,4 +1,7 @@
-use cadmium::{compile_to_bytecode, default_stdlib, run_bytecode, run_source};
+use cadmium::{
+    compile_to_bytecode, default_runtime_stdlib_entries, default_runtime_stdlib_json,
+    run_bytecode, run_source,
+};
 use cadmium_chan::Exec;
 use cadmium_ir::{bytecode, Backend, TextBackend};
 use cadmium_vm::RuntimeConfig;
@@ -191,13 +194,12 @@ fn cmd_stdlib(args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
-    let lib = default_stdlib();
     let content = if json {
-        lib.to_json()
+        default_runtime_stdlib_json()
     } else {
         let mut s = String::new();
-        for (path, b) in lib.iter() {
-            s.push_str(&format!("{:<22} {:<32} {}\n", path, b.sig, b.doc));
+        for (path, sig, doc) in default_runtime_stdlib_entries() {
+            s.push_str(&format!("{:<24} {:<36} {}\n", path, sig, doc));
         }
         s
     };
