@@ -77,7 +77,7 @@ impl Backend for TextBackend {
             for (pc, i) in f.code.iter().enumerate() {
                 let note = match *i {
                     Instr::Const(c) => format!("  ; {}", show_const(&m.consts[c as usize])),
-                    Instr::CallBuiltin { name, .. } | Instr::CallMethod { name, .. } => {
+                    Instr::CallBuiltin { name, .. } | Instr::CallMethod { name, .. } | Instr::GetField(name) => {
                         format!("  ; {}", m.names[name as usize])
                     }
                     Instr::Call { func, .. } | Instr::FuncRef(func) | Instr::MakeClosure { func, .. } => {

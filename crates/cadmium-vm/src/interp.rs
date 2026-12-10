@@ -142,6 +142,9 @@ impl Interp {
                         other => return Err(VmError::rt(format!("only buffers can be shared, got {}", other.type_name()))),
                     });
                 }
+                Instr::GetField(_) | Instr::LoadRoot => {
+                    return Err(VmError::rt("object/namespace opcodes not yet wired"));
+                }
                 Instr::Add | Instr::Sub | Instr::Mul | Instr::Div | Instr::Rem | Instr::Pow | Instr::Eq | Instr::Ne
                 | Instr::Lt | Instr::Le | Instr::Gt | Instr::Ge => {
                     let b = self.pop()?;

@@ -91,7 +91,7 @@ impl Module {
                     {
                         return err(format!("{}: cell {} out of range", at(pc), c))
                     }
-                    Instr::CallBuiltin { name, .. } | Instr::CallMethod { name, .. }
+                    Instr::CallBuiltin { name, .. } | Instr::CallMethod { name, .. } | Instr::GetField(name)
                         if name as usize >= self.names.len() =>
                     {
                         return err(format!("{}: name {} out of range", at(pc), name))

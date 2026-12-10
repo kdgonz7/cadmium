@@ -22,6 +22,10 @@ pub enum Instr {
     MarkShared,
     /// Move the value out of cell `i` if it is a move type (`Bytes`/`List`/`Map`), leaving the cell empty; otherwise peek.
     MoveCell(u32),
+    /// Pop an object/namespace, push field `names[i]`.
+    GetField(u32),
+    /// Push the root `cadm` namespace object.
+    LoadRoot,
 
     Add,
     Sub,
@@ -93,6 +97,8 @@ impl Instr {
             CellRef(a) => (0x08, [a, 0], 1),
             MarkShared => (0x09, [0, 0], 0),
             MoveCell(a) => (0x0A, [a, 0], 1),
+            GetField(a) => (0x0B, [a, 0], 1),
+            LoadRoot => (0x0C, [0, 0], 0),
             Add => (0x10, [0, 0], 0),
             Sub => (0x11, [0, 0], 0),
             Mul => (0x12, [0, 0], 0),
@@ -123,8 +129,8 @@ impl Instr {
 
     pub(crate) fn operand_count(op: u8) -> Option<usize> {
         Some(match op {
-            0x02 | 0x03 | 0x04 | 0x09 | 0x10..=0x1D | 0x36 => 0,
-            0x01 | 0x05..=0x08 | 0x0A | 0x20..=0x23 | 0x33 | 0x34 => 1,
+            0x02 | 0x03 | 0x04 | 0x09 | 0x0C | 0x10..=0x1D | 0x36 => 0,
+            0x01 | 0x05..=0x08 | 0x0A | 0x0B | 0x20..=0x23 | 0x33 | 0x34 => 1,
             0x30..=0x32 | 0x35 => 2,
             _ => return None,
         })
@@ -143,6 +149,8 @@ impl Instr {
             0x08 => CellRef(a),
             0x09 => MarkShared,
             0x0A => MoveCell(a),
+            0x0B => GetField(a),
+            0x0C => LoadRoot,
             0x10 => Add,
             0x11 => Sub,
             0x12 => Mul,
