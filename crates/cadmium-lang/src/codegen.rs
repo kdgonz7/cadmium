@@ -217,7 +217,11 @@ impl Compiler {
                 self.expr(cond)?;
                 self.jump(Instr::JumpIfFalse(0), end);
                 self.cur().loops.push(LoopCtx { brk: end, cont: top });
-                self.block_body(body)?;
+                if self.is_pure_read_incoming_loop(cond, body) {
+                    self.emit_optimized_await_if(&body[0])?;
+                } else {
+                    self.block_body(body)?;
+                }
                 self.cur().loops.pop();
                 self.jump(Instr::Jump(0), top);
                 self.cur().fb.bind(end);
@@ -277,6 +281,42 @@ impl Compiler {
             }
             StmtKind::Block(b) => self.block_body(b)?,
         }
+        Ok(())
+    }
+
+    /// Returns true for `while true { if (cadm.read_incoming()) |x| { ... } }` with no `else` or sibling statements.
+    fn is_pure_read_incoming_loop(&mut self, cond: &Expr, body: &[Stmt]) -> bool {
+        if !matches!(cond.kind, ExprKind::Bool(true)) || body.len() != 1 {
+            return false;
+        }
+        let StmtKind::If { cond: if_cond, capture: Some(_), els: None, .. } = &body[0].kind else {
+            return false;
+        };
+        let ExprKind::Call(callee, args) = &if_cond.kind else {
+            return false;
+        };
+        args.is_empty() && self.cadm_path(callee).as_deref() == Some(["read_incoming".to_string()].as_slice())
+    }
+
+    fn emit_optimized_await_if(&mut self, s: &Stmt) -> Result<()> {
+        let StmtKind::If { capture: Some(name), then, .. } = &s.kind else {
+            unreachable!()
+        };
+        let else_l = self.cur().fb.new_label();
+        let end_l = self.cur().fb.new_label();
+        let await_name = self.mb.name("await_incoming");
+        self.emit(Instr::CallBuiltin { name: await_name, argc: 0 });
+        self.jump(Instr::JumpIfNullOrFalse(0), else_l);
+        self.cur().scopes.push(HashMap::new());
+        let idx = self.declare(name);
+        self.emit(Instr::OpenCell(idx));
+        for st in then {
+            self.stmt(st)?;
+        }
+        self.cur().scopes.pop();
+        self.jump(Instr::Jump(0), end_l);
+        self.cur().fb.bind(else_l);
+        self.cur().fb.bind(end_l);
         Ok(())
     }
 
@@ -584,5 +624,21 @@ mod tests {
         let text = String::from_utf8(TextBackend.emit(&m).unwrap()).unwrap();
         assert!(text.contains("run_worker"));
         assert!(text.contains("converge"));
+    }
+
+    #[test]
+    fn pure_read_incoming_loop_optimizes_to_await_incoming() {
+        let m = ok("fn w() { while true { if (cadm.read_incoming()) |m| { println(m); } } }");
+        assert!(m.names.contains(&"await_incoming".to_string()));
+        assert!(!m.names.contains(&"read_incoming".to_string()));
+
+        // Extra statements or an `else` branch must keep polling `read_incoming`.
+        let m2 = ok("fn w() { while true { println(\"tick\"); if (cadm.read_incoming()) |m| { println(m); } } }");
+        assert!(m2.names.contains(&"read_incoming".to_string()));
+        assert!(!m2.names.contains(&"await_incoming".to_string()));
+
+        let m3 = ok("fn w() { while true { if (cadm.read_incoming()) |m| { println(m); } else { println(\"idle\"); } } }");
+        assert!(m3.names.contains(&"read_incoming".to_string()));
+        assert!(!m3.names.contains(&"await_incoming".to_string()));
     }
 }

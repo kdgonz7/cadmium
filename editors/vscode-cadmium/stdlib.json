@@ -1,7 +1,10 @@
 ﻿[
   {"name": "assert", "signature": "assert(cond, [message])", "doc": "Fails the program if `cond` is falsy."},
+  {"name": "await_bit", "signature": "await_bit() -> bool", "doc": "Parks the worker until the next single bit (MSB first) arrives on the current channel."},
+  {"name": "await_incoming", "signature": "await_incoming() -> value", "doc": "Parks the worker on the current channel's condvar until a message arrives (no polling). Ends the worker when closed and drained."},
   {"name": "buffer", "signature": "buffer(bytes | str) -> bytes", "doc": "Creates a new byte buffer (copying the input)."},
   {"name": "bytes.len", "signature": "bytes.len(b) -> int", "doc": "Number of bytes."},
+  {"name": "chan.await_recv", "signature": "await_recv(chan) -> value", "doc": "Blocks on the channel's condvar until a message arrives. Ends worker if closed and drained."},
   {"name": "chan.close", "signature": "close(chan)", "doc": "Closes the channel: no more sends; queued messages can still be received."},
   {"name": "chan.exec", "signature": "exec(chan) -> str", "doc": "How this channel's worker is scheduled."},
   {"name": "chan.id", "signature": "id(chan) -> int", "doc": "Unique channel id."},

@@ -353,3 +353,72 @@ fn vm_error_variants_display() {
     assert!(VmError::ChannelClosed.to_string().contains("closed"));
     assert!(VmError::Load("x".into()).to_string().starts_with("load error"));
 }
+
+#[test]
+fn await_incoming_and_await_bit_park_until_messages_arrive() {
+    let src = r#"
+        let c = cadm.channel("queue", 32);
+        let out = cadm.channel("queue", 32);
+        c.run_worker(|| -> {
+            while true {
+                let v = cadm.await_incoming();
+                out.send(v * 3);
+            }
+        });
+        c.send(4);
+        c.send(7);
+        cadm.converge(c);
+        println(out.await_recv() + out.await_recv());
+
+        let bc = cadm.channel("queue", 8);
+        let bits = "";
+        bc.run_worker(|| -> {
+            while true {
+                if cadm.await_bit() { bits += "1"; } else { bits += "0"; }
+            }
+        });
+        bc.send(b"\xc0");
+        cadm.converge(bc);
+        println(bits);
+    "#;
+    assert_eq!(run(src), "33\n11000000\n");
+}
+
+#[test]
+fn many_await_incoming_workers_converge_cleanly() {
+    let src = r#"
+        let sink = cadm.channel("queue", 512);
+        let sum = 0;
+        let agg = cadm.channel("queue", 64);
+        agg.run_worker(|| -> {
+            while true {
+                if (cadm.read_incoming()) | v | { sum += v; }
+            }
+        });
+        let workers = cadm.channel("queue", 32);
+        let i = 0;
+        while i < 8 {
+            let w = cadm.channel("queue", 16, "round_robin");
+            w.run_worker(|| -> {
+                while true {
+                    let n = cadm.await_incoming();
+                    agg.send(n + 1);
+                }
+            });
+            w.send(i);
+            w.send(i);
+            workers.send(w);
+            i += 1;
+        }
+        let j = 0;
+        while j < 8 {
+            let w = workers.await_recv();
+            cadm.converge(w);
+            j += 1;
+        }
+        cadm.converge(agg);
+        println(sum);
+    "#;
+    // 2 * sum(i+1 for i in 0..8) = 2 * 36 = 72
+    assert_eq!(run(src), "72\n");
+}

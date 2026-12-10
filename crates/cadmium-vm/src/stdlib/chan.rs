@@ -63,6 +63,49 @@ fn poll_bit(ctx: &Ctx<'_>, ch: &Arc<VmChannel>) -> VmResult<Value> {
     }
 }
 
+fn await_value(ctx: &Ctx<'_>, ch: &Arc<VmChannel>) -> VmResult<Value> {
+    set_idle(ctx, false);
+    if let Some(v) = ch.chan.try_recv() {
+        ctx.rt.bump_activity();
+        return Ok(v);
+    }
+    if ch.chan.is_closed() {
+        return Err(VmError::ChannelClosed);
+    }
+    set_idle(ctx, true);
+    let r = ch.chan.recv();
+    set_idle(ctx, false);
+    match r {
+        Ok(v) => {
+            ctx.rt.bump_activity();
+            Ok(v)
+        }
+        Err(_) => Err(VmError::ChannelClosed),
+    }
+}
+
+fn await_bit(ctx: &Ctx<'_>, ch: &Arc<VmChannel>) -> VmResult<Value> {
+    set_idle(ctx, false);
+    match ch.chan.try_recv_bit() {
+        Ok(Some(b)) => {
+            ctx.rt.bump_activity();
+            return Ok(Value::Bool(b));
+        }
+        Ok(None) => {}
+        Err(_) => return Err(VmError::ChannelClosed),
+    }
+    set_idle(ctx, true);
+    let r = ch.chan.recv_bit_deadline(None);
+    set_idle(ctx, false);
+    match r {
+        RecvStatus::Message(b) => {
+            ctx.rt.bump_activity();
+            Ok(Value::Bool(b))
+        }
+        RecvStatus::Closed | RecvStatus::Empty => Err(VmError::ChannelClosed),
+    }
+}
+
 fn current<'a>(ctx: &Ctx<'a>, what: &str) -> VmResult<&'a Arc<VmChannel>> {
     ctx.current.ok_or_else(|| VmError::rt(format!("{what}() can only be used inside a channel worker")))
 }
@@ -130,9 +173,17 @@ impl StdModule for ChanModule {
             let ch = current(ctx, "read_incoming")?;
             poll_value(ctx, ch)
         });
+        lib.register("await_incoming", Arity::Exactly(0), "await_incoming() -> value", "Parks the worker on the current channel's condvar until a message arrives (no polling). Ends the worker when closed and drained.", |ctx, _a| {
+            let ch = current(ctx, "await_incoming")?;
+            await_value(ctx, ch)
+        });
         lib.register("read_bit", Arity::Exactly(0), "read_bit() -> bool | null", "Reads the next single bit (MSB first) from the current channel's messages.", |ctx, _a| {
             let ch = current(ctx, "read_bit")?;
             poll_bit(ctx, ch)
+        });
+        lib.register("await_bit", Arity::Exactly(0), "await_bit() -> bool", "Parks the worker until the next single bit (MSB first) arrives on the current channel.", |ctx, _a| {
+            let ch = current(ctx, "await_bit")?;
+            await_bit(ctx, ch)
         });
 
         lib.register("chan.send", Arity::Exactly(2), "send(chan, value) -> bool", "Sends a value. Plain buffers are copied; shared buffers are reference counted. Returns false if the message was dropped by the channel's policy or the channel is closed.", |ctx, a| {
@@ -160,21 +211,11 @@ impl StdModule for ChanModule {
         });
         lib.register("chan.recv", Arity::Exactly(1), "recv(chan) -> value", "Blocks until a message arrives. Fails if the channel is closed and drained.", |ctx, a| {
             let ch = arg_chan(a, 0, "recv")?;
-            set_idle(ctx, false);
-            if let Some(v) = ch.chan.try_recv() {
-                ctx.rt.bump_activity();
-                return Ok(v);
-            }
-            set_idle(ctx, true);
-            let r = ch.chan.recv();
-            set_idle(ctx, false);
-            match r {
-                Ok(v) => {
-                    ctx.rt.bump_activity();
-                    Ok(v)
-                }
-                Err(_) => Err(VmError::ChannelClosed),
-            }
+            await_value(ctx, ch)
+        });
+        lib.register("chan.await_recv", Arity::Exactly(1), "await_recv(chan) -> value", "Blocks on the channel's condvar until a message arrives. Ends worker if closed and drained.", |ctx, a| {
+            let ch = arg_chan(a, 0, "await_recv")?;
+            await_value(ctx, ch)
         });
         lib.register("chan.try_recv", Arity::Exactly(1), "try_recv(chan) -> value | null", "Takes a message if one is queued, otherwise null; never waits.", |ctx, a| {
             let ch = arg_chan(a, 0, "try_recv")?;
