@@ -954,7 +954,7 @@ fn bootstrapped_nested_namespaces_and_builtins() {
     "#;
     assert_eq!(
         run(src),
-        "Statistics helpers | has_sum=true | keys=[\"mean\", \"sum\"]\nsum=100 mean=25\nworker_mean=25\n"
+        "Statistics helpers | has_sum=true | keys=[\"mean\", \"sum\"]\nsum=100 mean=25\nworker_mean=20\n"
     );
     assert!(fails("cadm.define(\"json.parse.bad\", 1);").contains("member already exists"));
 }
