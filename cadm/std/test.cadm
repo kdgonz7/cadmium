@@ -1,0 +1,48 @@
+// Display of Fan-in Fan-Out Cadmium channels
+
+// Build channel arrays
+let channels = cadm.list.new();
+
+// Initialize queue channels
+let channel1 = channel("queue", 8);
+let channel2 = channel("queue", 8);
+let channel3 = channel("queue", 8);
+
+// The multitarget channel is also of queue type with capacity 16
+let target_channel = channel("queue", 16);
+
+// Add channels to list
+channels = channels.push(channel1);
+channels = channels.push(channel2);
+channels = channels.push(channel3);
+
+// Initalize pi-calculus bridge, allowing for multiple different channels to target one
+let bridge = cadm.pi.fan_in(channels, target_channel);
+
+target_channel.run_worker(|| -> {
+    // go through first 3 messages.
+    let seen = 0;
+
+    while seen < 3 {
+        let msg = cadm.await_incoming();
+        println(msg);
+
+        seen += 1;
+    }
+});
+
+// Send dummy data
+channel1.send("from worker 1");
+channel2.send("from worker 2");
+channel3.send("from worker 3");
+
+channel1.close();
+channel2.close();
+channel3.close();
+
+// Wait for fan_in to finish forwarding all 3 messages, then wait for worker
+if bridge != null {
+    cadm.converge(bridge);
+}
+cadm.converge(target_channel);
+target_channel.close();
