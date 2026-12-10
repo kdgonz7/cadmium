@@ -115,7 +115,15 @@ impl Interp {
                     fr.cells[i as usize] = Some(VmChannel::cell(v));
                 }
                 Instr::LoadCell(i) => {
-                    let v = self.cell(i)?.chan.peek().ok_or_else(|| VmError::rt("variable cell is empty"))?;
+                    let v = self.cell(i)?.chan.peek().ok_or_else(|| VmError::rt("use of moved value"))?;
+                    self.stack.push(v);
+                }
+                Instr::MoveCell(i) => {
+                    let cell = self.cell(i)?;
+                    let v = cell.chan.peek().ok_or_else(|| VmError::rt("use of moved value"))?;
+                    if v.is_move_type() {
+                        let _ = cell.chan.try_recv();
+                    }
                     self.stack.push(v);
                 }
                 Instr::StoreCell(i) => {

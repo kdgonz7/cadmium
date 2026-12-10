@@ -186,7 +186,7 @@ impl Compiler {
     fn stmt(&mut self, s: &Stmt) -> Result<()> {
         match &s.kind {
             StmtKind::Let { name, shared, init } => {
-                self.expr(init)?;
+                self.expr_move(init)?;
                 if *shared {
                     if !self.shared_enabled {
                         return Err(CompileError::new(
@@ -200,7 +200,7 @@ impl Compiler {
                 self.emit(Instr::OpenCell(idx));
             }
             StmtKind::Assign { name, value } => {
-                self.expr(value)?;
+                self.expr_move(value)?;
                 match self.local(name) {
                     Some(idx) => self.emit(Instr::StoreCell(idx)),
                     None => return Err(CompileError::new(format!("assignment to undeclared variable `{name}`"), s.span)),
@@ -346,6 +346,28 @@ impl Compiler {
         Ok(())
     }
 
+    fn args_with_move(&mut self, args: &[Expr], move_idx: usize) -> Result<()> {
+        for (i, a) in args.iter().enumerate() {
+            if i == move_idx {
+                self.expr_move(a)?;
+            } else {
+                self.expr(a)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluates `e`, emitting `MoveCell` when `e` is a direct local cell identifier.
+    fn expr_move(&mut self, e: &Expr) -> Result<()> {
+        if let ExprKind::Ident(n) = &e.kind {
+            if let Some(idx) = self.local(n) {
+                self.emit(Instr::MoveCell(idx));
+                return Ok(());
+            }
+        }
+        self.expr(e)
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<()> {
         match &e.kind {
             ExprKind::Int(i) => self.constant(Const::Int(*i)),
@@ -448,12 +470,21 @@ impl Compiler {
             ExprKind::Member(obj, method) => {
                 if let Some(mut path) = self.cadm_path(obj) {
                     path.push(method.clone());
-                    self.args(args)?;
-                    let name = self.mb.name(&path.join("."));
+                    let joined = path.join(".");
+                    if matches!(joined.as_str(), "pi.request" | "pi.request_async" | "pi.reply" | "chan.send") {
+                        self.args_with_move(args, 1)?;
+                    } else {
+                        self.args(args)?;
+                    }
+                    let name = self.mb.name(&joined);
                     self.emit(Instr::CallBuiltin { name, argc });
                 } else {
                     self.expr(obj)?;
-                    self.args(args)?;
+                    if method == "send" {
+                        self.args_with_move(args, 0)?;
+                    } else {
+                        self.args(args)?;
+                    }
                     let name = self.mb.name(method);
                     self.emit(Instr::CallMethod { name, argc: argc + 1 });
                 }
@@ -487,13 +518,24 @@ mod tests {
     }
 
     #[test]
-    fn let_opens_a_cell_and_loads_it() {
-        let m = ok("let a = 1; let b = a;");
+    fn let_opens_a_cell_and_moves_or_loads_it() {
+        let m = ok("let a = 1; let b = a; let c = a + 1;");
         assert_eq!(
             main_code(&m),
-            &[Instr::Const(0), Instr::OpenCell(0), Instr::LoadCell(0), Instr::OpenCell(1), Instr::Const(1), Instr::Ret]
+            &[
+                Instr::Const(0),
+                Instr::OpenCell(0),
+                Instr::MoveCell(0),
+                Instr::OpenCell(1),
+                Instr::LoadCell(0),
+                Instr::Const(0),
+                Instr::Add,
+                Instr::OpenCell(2),
+                Instr::Const(1),
+                Instr::Ret,
+            ]
         );
-        assert_eq!(m.functions[0].ncells, 2);
+        assert_eq!(m.functions[0].ncells, 3);
     }
 
     #[test]

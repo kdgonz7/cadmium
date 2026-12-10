@@ -12,7 +12,7 @@ while i <= 5 {
 println("mutex kept=", mx.try_recv(), " dropped=", mx.stat("dropped"));
 println("latest kept=", lt.try_recv(), " dropped=", lt.stat("dropped"));
 
-// 2. Shared reference-counted buffers vs copied plain buffers
+// 2. Shared reference-counted buffers vs move/cloned plain buffers
 let shared payload = cadm.buffer(b"shared-packet");
 let plain = cadm.buffer(b"plain-packet");
 let q = cadm.channel("queue", 8);
@@ -21,8 +21,9 @@ q.send(payload);
 q.send(payload);
 println("shared refs delta=", cadm.refs(payload) - before);
 let p_before = cadm.refs(plain);
-q.send(plain);
+q.send(cadm.clone(plain));
 println("plain refs delta=", cadm.refs(plain) - p_before);
+q.send(plain); // moves `plain` ownership into `q`
 
 // 3. Bit-by-bit channel reading
 let bits = cadm.channel();

@@ -76,3 +76,26 @@ fn example_channels_runs_via_umbrella() {
     assert!(out.contains("mutex kept="), "{out}");
     assert!(out.contains("shared refs"), "{out}");
 }
+
+#[test]
+fn example_pi_calculus_runs_via_umbrella() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/pi_calculus.cadm")).unwrap();
+    let rt = run_source(&src, cap_cfg()).unwrap();
+    let out = rt.captured_output();
+    assert_eq!(out, "fan_out/fan_in sum=100\nrpc reply len=4\n");
+}
+
+#[test]
+fn map_move_semantics_enforced_with_ini_doc() {
+    let src = r#"
+        let doc = cadm.ini.parse("[s]\nk = v\n");
+        let ch = cadm.channel();
+        ch.send(doc);
+        println(cadm.ini.get(doc, "s", "k"));
+    "#;
+    let err = match run_source(src, cap_cfg()) {
+        Err(e) => e,
+        Ok(_) => panic!("expected move error"),
+    };
+    assert!(err.contains("use of moved value"), "{err}");
+}

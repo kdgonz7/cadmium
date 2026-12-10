@@ -111,13 +111,15 @@ impl Value {
         })
     }
 
-    /// What a channel does with this value on `send`: plain buffers are copied
-    /// (isolation); shared buffers and immutable values share their allocation.
+    /// Data structures subject to move semantics (`Bytes`, `List`, `Map`).
+    /// `Shared` buffers, primitives, and channel handles are copyable/shareable.
+    pub fn is_move_type(&self) -> bool {
+        matches!(self, Value::Bytes(_) | Value::List(_) | Value::Map(_))
+    }
+
+    /// Zero-copy ownership transfer on `send` (caller's cell is drained on move).
     pub fn for_send(&self) -> Value {
-        match self {
-            Value::Bytes(b) => Value::Bytes(Arc::new((**b).clone())),
-            other => other.clone(),
-        }
+        self.clone()
     }
 
     pub fn deep_clone(&self) -> Value {
@@ -303,13 +305,15 @@ mod tests {
     }
 
     #[test]
-    fn plain_buffers_copy_on_send_shared_buffers_share() {
+    fn move_and_shared_transfer_semantics() {
         let plain = Value::bytes(b"hi".to_vec());
-        let sent = plain.for_send();
-        assert_eq!(plain.ref_count(), Some(1), "copy must not add a reference");
-        assert_eq!(plain, sent);
+        assert!(plain.is_move_type());
+        let cloned = plain.deep_clone();
+        assert_eq!(plain.ref_count(), Some(1), "deep_clone allocates a fresh buffer");
+        assert_eq!(plain, cloned);
 
         let shared = Value::Shared(Arc::new(b"hi".to_vec()));
+        assert!(!shared.is_move_type());
         let s1 = shared.for_send();
         let s2 = shared.for_send();
         assert_eq!(shared.ref_count(), Some(3));

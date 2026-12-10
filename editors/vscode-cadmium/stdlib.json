@@ -20,6 +20,7 @@
   {"name": "chan.stat", "signature": "stat(chan, \"sent\"|\"received\"|\"dropped\") -> int", "doc": "Channel counters."},
   {"name": "chan.try_recv", "signature": "try_recv(chan) -> value | null", "doc": "Takes a message if one is queued, otherwise null; never waits."},
   {"name": "channel", "signature": "channel([mode, capacity, exec]) -> chan", "doc": "Opens a channel. mode: \"queue\" (default, backpressure), \"drop_newest\", \"drop_oldest\", \"mutex\" (1 slot, newcomers dropped), \"latest\" (1 slot, newest wins). exec: \"thread\" (default, dedicated OS thread), \"round_robin\" or \"lottery\" (pooled)."},
+  {"name": "clone", "signature": "clone(value) -> value", "doc": "Deep-clones data structures (bytes, list, map) so the original remains usable after a move."},
   {"name": "converge", "signature": "converge(...chans)", "doc": "Waits for the channels' workers to go quiescent (queues drained, workers parked or finished), then closes the channels and joins the workers. Fails if a worker failed."},
   {"name": "current_channel", "signature": "current_channel() -> chan | null", "doc": "The channel the running worker is bound to (null on the main thread)."},
   {"name": "fs.read", "signature": "fs.read(path) -> str", "doc": "Reads a UTF-8 text file."},

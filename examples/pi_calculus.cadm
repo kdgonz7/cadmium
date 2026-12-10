@@ -1,0 +1,57 @@
+// Pi-calculus primitives: directional capabilities, fan-in, fan-out, request/reply,
+// blocking cadm.await_incoming(), and move semantics.
+
+// 1. Fan-out (round_robin) across two workers + fan-in back to one collector
+let ingress = cadm.channel("queue", 16);
+let w1 = cadm.channel("queue", 16, "round_robin");
+let w2 = cadm.channel("queue", 16, "round_robin");
+let out1 = cadm.channel("queue", 16);
+let out2 = cadm.channel("queue", 16);
+let sink = cadm.channel("queue", 32);
+
+cadm.pi.fan_out(ingress.receiver(), cadm.list.of(w1.sender(), w2.sender()), "round_robin");
+cadm.pi.fan_in(cadm.list.of(out1.receiver(), out2.receiver()), sink.sender());
+
+w1.run_worker(|| -> {
+    while true {
+        let item = cadm.await_incoming();
+        out1.send(item * 10);
+    }
+});
+w2.run_worker(|| -> {
+    while true {
+        let item = cadm.await_incoming();
+        out2.send(item * 10);
+    }
+});
+
+let sum = 0;
+sink.run_worker(|| -> {
+    while true {
+        if (cadm.read_incoming()) | v | {
+            sum += v;
+        }
+    }
+});
+
+ingress.send(1);
+ingress.send(2);
+ingress.send(3);
+ingress.send(4);
+cadm.converge(ingress, w1, w2, out1, out2, sink);
+println("fan_out/fan_in sum=", sum);
+
+// 2. Request/reply over a private one-shot reply channel (ν r) with moved payload
+let rpc = cadm.channel("queue", 16);
+rpc.run_worker(|| -> {
+    while true {
+        let req = cadm.await_incoming();
+        let data = cadm.pi.payload(req);
+        cadm.pi.reply(req, data.len());
+    }
+});
+
+let list_payload = cadm.list.of(10, 20, 30, 40);
+let reply_len = cadm.pi.request(rpc.sender(), list_payload); // moves list_payload
+cadm.converge(rpc);
+println("rpc reply len=", reply_len);

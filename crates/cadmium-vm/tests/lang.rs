@@ -126,7 +126,7 @@ fn unknown_builtins_and_bad_arity_fail_at_load() {
 }
 
 #[test]
-fn shared_buffers_are_reference_counted_plain_are_copied() {
+fn shared_buffers_are_reference_counted_plain_buffers_move_or_clone() {
     let src = r#"
         #[cadm_enable(shared_channel_state)]
         let c = cadm.channel();
@@ -137,13 +137,13 @@ fn shared_buffers_are_reference_counted_plain_are_copied() {
         let after = cadm.refs(m);
         println("shared: ", after - before);
         let pb = cadm.refs(plain);
-        c.send(plain);
-        println("plain: ", cadm.refs(plain) - pb);
+        c.send(cadm.clone(plain));
+        println("cloned: ", cadm.refs(plain) - pb);
         println(cadm.type_of(c.try_recv()), " ", c.len());
         c.try_recv(); c.try_recv();
         println("released: ", cadm.refs(m) == before);
     "#;
-    assert_eq!(run(src), "shared: 2\nplain: 0\nbytes 2\nreleased: true\n");
+    assert_eq!(run(src), "shared: 2\ncloned: 0\nbytes 2\nreleased: true\n");
 }
 
 #[test]
@@ -510,4 +510,55 @@ fn pi_calculus_fan_in_fan_out_and_select() {
         println("sel=", picked.get(0), ":", picked.get(1));
     "#;
     assert_eq!(run(src), "fan_in=60\nrr=4,6\nbc=hi,hi\nsel=1:99\n");
+}
+
+#[test]
+fn move_semantics_enforce_single_ownership_on_data_structures() {
+    // 1. Moving Bytes, List, Map via send, let, assignment, and pi.request invalidates source.
+    assert!(fails("let ch = cadm.channel(); let buf = cadm.buffer(b\"x\"); ch.send(buf); println(buf);")
+        .contains("use of moved value"));
+    assert!(fails("let xs = cadm.list.of(1, 2); let ys = xs; println(xs);")
+        .contains("use of moved value"));
+    assert!(fails("let xs = cadm.list.of(1, 2); let ys = null; ys = xs; println(xs.len());")
+        .contains("use of moved value"));
+    assert!(fails("let doc = cadm.str.split(\"a,b\", \",\"); let ch = cadm.channel(); ch.send(doc); doc.get(0);")
+        .contains("use of moved value"));
+    assert!(fails("let srv = cadm.channel(); srv.run_worker(|| -> { while true { let r = cadm.await_incoming(); cadm.pi.reply(r, 1); } }); let m = cadm.list.of(1); cadm.pi.request(srv, m); cadm.converge(srv); println(m);")
+        .contains("use of moved value"));
+
+    // Map move check (INI produces a Map)
+    let map_move = r#"
+        let srv = cadm.channel();
+        srv.run_worker(|| -> { while true { let r = cadm.await_incoming(); cadm.pi.reply(r, cadm.pi.payload(r)); } });
+        let cfg = cadm.list.of("k", "v");
+        let back = cadm.pi.request(srv, cfg);
+        cadm.converge(srv);
+        println(back);
+    "#;
+    assert_eq!(run(map_move), "[\"k\", \"v\"]\n");
+
+    // 2. Re-assigning after a move restores the variable; cadm.clone preserves the original.
+    let src = r#"
+        let ch = cadm.channel();
+        let xs = cadm.list.of(1, 2, 3);
+        ch.send(cadm.clone(xs));
+        println("kept=", xs.len());
+        ch.send(xs);
+        xs = cadm.list.of(9);
+        println("restored=", xs.get(0), " recv=", ch.await_recv().len(), " ", ch.await_recv().len());
+    "#;
+    assert_eq!(run(src), "kept=3\nrestored=9 recv=3 3\n");
+
+    // 3. Copy types (int, str, chan) and `let shared` buffers remain usable after send/assign.
+    let copy_ok = r#"
+        #[cadm_enable(shared_channel_state)]
+        let ch = cadm.channel();
+        let n = 42;
+        let s = "ok";
+        let shared sh = cadm.buffer(b"shared");
+        let n2 = n;
+        ch.send(n); ch.send(s); ch.send(sh);
+        println(n, " ", n2, " ", s, " ", cadm.str.to(sh, "utf-8"));
+    "#;
+    assert_eq!(run(copy_ok), "42 42 ok shared\n");
 }

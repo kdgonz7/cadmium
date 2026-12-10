@@ -253,7 +253,7 @@ mod tests {
     fn every_opcode_roundtrips() {
         use Instr::*;
         let all = [
-            Const(1), Pop, Dup, Swap, OpenCell(2), LoadCell(3), StoreCell(4), CellRef(5), MarkShared, Add, Sub, Mul, Div,
+            Const(1), Pop, Dup, Swap, OpenCell(2), LoadCell(3), StoreCell(4), CellRef(5), MarkShared, MoveCell(5), Add, Sub, Mul, Div,
             Rem, Pow, Neg, Not, Eq, Ne, Lt, Le, Gt, Ge, Jump(6), JumpIfFalse(7), JumpIfTrue(8), JumpIfNullOrFalse(9),
             Call { func: 1, argc: 2 }, CallBuiltin { name: 3, argc: 4 }, CallMethod { name: 5, argc: 6 },
             CallValue(7), FuncRef(8), MakeClosure { func: 9, ncap: 10 }, Ret,

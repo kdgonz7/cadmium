@@ -53,13 +53,19 @@ y.run_worker(|| -> { x.send(msg); });
 cadm.converge(x, y); // the .join() in other languages
 ```
 
-### Channel Modes & Scheduling
+### Channel Modes, Scheduling, Pi-Calculus & Move Semantics
 
 - `cadm.channel([mode, capacity, exec])`
   - `mode`: `"queue"` (blocking backpressure), `"drop_newest"`, `"drop_oldest"`, `"mutex"` (capacity 1, drop newest), `"latest"` (capacity 1, drop oldest).
   - `exec`: `"thread"` (dedicated OS thread), `"round_robin"` (pooled lanes), `"lottery"` (load-weighted pooled lanes).
-- `chan.read_bit()` / `cadm.read_bit()`: consumes queued payloads one bit at a time (MSB first).
-- `let shared name = ...`: requires `#[cadm_enable(shared_channel_state)]`; sends share an `Arc` buffer instead of copying, measurable with `cadm.refs(val)`.
+- **Blocking & Polling**: `cadm.await_incoming()` and `cadm.await_bit()` park the worker on the channel's condvar with zero polling; pure `while true { if (cadm.read_incoming()) |x| { ... } }` loops are automatically optimized to `await_incoming()` at compile time.
+- **Pi-Calculus Primitives (`cadm.pi.*`)**:
+  - Directional capabilities: `ch.sender()` / `cadm.pi.sender(ch)` (send-only) and `ch.receiver()` / `cadm.pi.receiver(ch)` (receive-only).
+  - Topology & choice: `cadm.pi.fan_in(sources, target)`, `cadm.pi.fan_out(source, targets, [mode])` (`"round_robin"` or `"broadcast"`), `cadm.pi.select(chans)`.
+  - Private one-shot request/reply (`ν r`): `cadm.pi.request(target, payload)`, `cadm.pi.request_async(target, payload)`, `cadm.pi.payload(req)`, `cadm.pi.reply(req, value)`.
+- **Move Semantics & Shared State**:
+  - Data structures (`Bytes`, `List`, `Map`) move on `let`, assignment, `send`, and `pi.request`/`pi.reply`—using the source after a move raises `"use of moved value"` unless reassigned or explicitly duplicated via `cadm.clone(val)`.
+  - `let shared name = ...` requires `#[cadm_enable(shared_channel_state)]`; sends share an `Arc` buffer instead of copying, measurable with `cadm.refs(val)`.
 
 ## Extending the Standard Library in Rust
 

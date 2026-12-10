@@ -86,7 +86,7 @@ impl Module {
                     Instr::Const(c) if c as usize >= self.consts.len() => {
                         return err(format!("{}: const {} out of range", at(pc), c))
                     }
-                    Instr::OpenCell(c) | Instr::LoadCell(c) | Instr::StoreCell(c) | Instr::CellRef(c)
+                    Instr::OpenCell(c) | Instr::LoadCell(c) | Instr::StoreCell(c) | Instr::CellRef(c) | Instr::MoveCell(c)
                         if c >= f.ncells =>
                     {
                         return err(format!("{}: cell {} out of range", at(pc), c))
