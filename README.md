@@ -70,11 +70,21 @@ cadm.converge(x, y); // the .join() in other languages
 ## Standard Library Modules
 
 - **Core & Concurrency**: `channel`, `current_channel`, `buffer`, `converge`, `read_incoming`, `await_incoming`, `read_bit`, `await_bit`, `clone`, `refs`, `sleep`, `assert`, `print`, `println`, `len`, `type_of`, `to_str`, `to_int`, `to_float`, `namespace`, `define`
+- **Channel Operations (`cadm.chan.*`)**: `send`, `run_worker`, `recv`, `await_recv`, `recv_ok`, `try_recv`, `poll`, `read_bit`, `sender`, `receiver`, `close`, `is_closed`, `len`, `id`, `exec`, `stat`
 - **Pi-Calculus (`cadm.pi.*`)**: `sender`, `receiver`, `fan_in`, `fan_out`, `select`, `request`, `request_async`, `payload`, `reply`
 - **Typed Objects (`cadm.obj.*`)**: `new`, `from`, `type`, `is`, `get`, `set`, `remove`, `fields`, `with`, `call`
 - **Files & Paths (`cadm.fs.*`, `cadm.path.*`)**: `fs.{read, read_bytes, write, append, exists, is_file, is_dir, mkdir, remove, remove_dir, rename, copy, list_dir, stat, temp_dir}`, `path.{join, basename, dirname, ext}`
 - **System & JSON (`cadm.env.*`, `cadm.json.*`)**: `env.{get, cwd, os, cpus}`, `json.{parse, stringify}`
-- **Collections, Text, Math, INI, Perf**: `chan.*`, `list.*`, `map.*`, `str.*`, `bytes.*`, `math.*`, `ini.*`, `perf.*`
+- **Collections, Text, Math, INI, Perf**: `list.*`, `map.*`, `str.*`, `bytes.*`, `math.*`, `ini.*`, `perf.*`
+- **Go-Style Pure-Cadmium Modules**:
+  - `cadm.flow.*`: `from_list`, `collect`, `fan_in`, `fan_in_cap`, `fan_out`, `fan_out_cap`, `distribute`, `distribute_cap`, `map_chan`, `filter_chan`, `batch`, `pipeline`, `worker_pool`, `worker_pool_cap`, `pubsub`
+  - `cadm.sync.*`: `mutex`, `semaphore`, `wait_group`, `once`, `atomic`
+  - `cadm.context.*`: `background`, `with_cancel`, `with_parent_cancel`, `with_timeout`, `with_parent_timeout`, `with_value`
+  - `cadm.iter.*`: `range`, `range_step`, `map`, `filter`, `reduce`, `any`, `all`, `find`, `zip`, `chunk`, `flatten`, `unique`, `sort`, `sort_by`, `group_by`, `sum`
+  - `cadm.result.*`: `ok`, `err`, `retry`
+  - `cadm.strings.*`: `pad_left`, `pad_right`, `lines`, `words`, `count`, `reverse`, `truncate`, `join_map`
+
+See the static documentation site in [`docs/`](docs/index.html) for the full language guide, concurrency architecture, and interactive standard library reference.
 
 ## First-Class Objects, Namespaces, and Bootstrapping
 
