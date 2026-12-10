@@ -69,12 +69,18 @@ cadm.converge(x, y); // the .join() in other languages
 
 ## Standard Library Modules
 
-- **Core & Concurrency**: `channel`, `current_channel`, `buffer`, `converge`, `read_incoming`, `await_incoming`, `read_bit`, `await_bit`, `clone`, `refs`, `sleep`, `assert`, `print`, `println`, `len`, `type_of`, `to_str`, `to_int`, `to_float`
+- **Core & Concurrency**: `channel`, `current_channel`, `buffer`, `converge`, `read_incoming`, `await_incoming`, `read_bit`, `await_bit`, `clone`, `refs`, `sleep`, `assert`, `print`, `println`, `len`, `type_of`, `to_str`, `to_int`, `to_float`, `namespace`, `define`
 - **Pi-Calculus (`cadm.pi.*`)**: `sender`, `receiver`, `fan_in`, `fan_out`, `select`, `request`, `request_async`, `payload`, `reply`
 - **Typed Objects (`cadm.obj.*`)**: `new`, `from`, `type`, `is`, `get`, `set`, `remove`, `fields`, `with`, `call`
 - **Files & Paths (`cadm.fs.*`, `cadm.path.*`)**: `fs.{read, read_bytes, write, append, exists, is_file, is_dir, mkdir, remove, remove_dir, rename, copy, list_dir, stat, temp_dir}`, `path.{join, basename, dirname, ext}`
 - **System & JSON (`cadm.env.*`, `cadm.json.*`)**: `env.{get, cwd, os, cpus}`, `json.{parse, stringify}`
-- **Collections, Text, Math, INI, Perf**: `list.*`, `map.*`, `str.*`, `bytes.*`, `math.*`, `ini.*`, `perf.*`
+- **Collections, Text, Math, INI, Perf**: `chan.*`, `list.*`, `map.*`, `str.*`, `bytes.*`, `math.*`, `ini.*`, `perf.*`
+
+## First-Class Objects, Namespaces, and Bootstrapping
+
+- **Namespace objects**: `cadm` and every module under it (such as `cadm.json` or nested sub-namespaces) are first-class runtime `Namespace` values. They can be bound (`let j = cadm.json; j.parse(...)`), inspected (`ns.keys()`, `ns.has("parse")`, `ns.doc()`), and passed between functions.
+- **Direct object fields & methods**: Maps and typed objects support direct dot access (`user.name`) and method calls (`user.greet()`), falling back to `cadm.map.*` when a key is not a callable field.
+- **Bootstrapping builtins in Cadmium**: Use `cadm.namespace(path, [doc])` and `cadm.define(path, value)` (or `ns.namespace(...)` / `ns.define(...)` on any namespace object) to define new namespaces and functions from Cadmium code itself, or call `cadmium::bootstrap_and_run(modules, program)` in Rust to bootstrap stdlib modules written in Cadmium before running user programs.
 
 ## Extending the Standard Library in Rust
 
@@ -88,13 +94,15 @@ pub struct MyModule;
 impl StdModule for MyModule {
     fn name(&self) -> &'static str { "my" }
     fn install(&self, lib: &mut Stdlib) {
-        lib.register(
-            "my.greet",
-            Arity::Exactly(1),
-            "my.greet(name) -> str",
-            "Greets the caller.",
-            |_ctx, args| Ok(Value::str(format!("hello, {}", args[0]))),
-        );
+        lib.namespace("my", "Custom module helpers.", |ns| {
+            ns.register(
+                "greet",
+                Arity::Exactly(1),
+                "my.greet(name) -> str",
+                "Greets the caller.",
+                |_ctx, args| Ok(Value::str(format!("hello, {}", args[0]))),
+            );
+        });
     }
 }
 ```
