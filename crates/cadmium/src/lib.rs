@@ -56,3 +56,23 @@ pub fn run_module(module: Module, cfg: RuntimeConfig) -> Result<Arc<Runtime>, St
     }
     Ok(rt)
 }
+
+/// Runs one or more Cadmium stdlib/bootstrap scripts against a live Runtime before running `main_src`.
+pub fn bootstrap_and_run(
+    bootstrap_srcs: &[&str],
+    main_src: &str,
+    cfg: RuntimeConfig,
+) -> Result<Arc<Runtime>, String> {
+    let main_mod = compile(main_src)?;
+    let rt = Runtime::new(main_mod, default_stdlib(), cfg).map_err(|e| e.to_string())?;
+    for src in bootstrap_srcs {
+        let m = compile(src)?;
+        rt.run_module(m).map_err(|e| e.to_string())?;
+    }
+    rt.run().map_err(|e| e.to_string())?;
+    let errs = rt.worker_errors();
+    if !errs.is_empty() {
+        return Err(errs.join("; "));
+    }
+    Ok(rt)
+}

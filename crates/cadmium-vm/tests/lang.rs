@@ -892,3 +892,69 @@ fn rigorous_three_hop_move_and_concurrent_shared_refcounts() {
     "#;
     assert_eq!(run(src), "Packet seq=77\nlens=17,17 refs_restored=true\n");
 }
+
+#[test]
+fn first_class_namespaces_object_fields_and_methods() {
+    let src = r#"
+        // First-class namespace objects and builtin function values
+        let j = cadm.json;
+        let parse_fn = j.parse;
+        let parsed = parse_fn("{\"user\":{\"name\":\"ada\",\"role\":\"admin\"},\"score\":99}");
+        println(cadm.type_of(j), " ", cadm.type_of(parse_fn));
+        println(parsed.user.name, " ", parsed.user.role, " ", parsed.score);
+
+        // Direct method calls on objects without obj.call
+        fn make_acc(init) {
+            let o = cadm.obj.from("Acc", cadm.map.new().set("total", init));
+            o = o.set("add", |self, x| -> self.set("total", self.total + x));
+            return o;
+        }
+        let a = make_acc(10);
+        a = a.add(5);
+        a = a.add(20);
+        println(a.total);
+    "#;
+    assert_eq!(run(src), "namespace fn\nada admin 99\n35\n");
+}
+
+#[test]
+fn bootstrapped_nested_namespaces_and_builtins() {
+    let src = r#"
+        let stats = cadm.namespace("math.stats", "Statistics helpers");
+        stats.define("sum", |xs| -> {
+            let acc = 0;
+            let i = 0;
+            while i < xs.len() { acc += xs.get(i); i += 1; }
+            return acc;
+        });
+        cadm.define("math.stats.mean", |xs| -> cadm.math.stats.sum(xs) / xs.len());
+        cadm.define("iter.map", |xs, f| -> {
+            let out = cadm.list.new();
+            let i = 0;
+            while i < xs.len() { out = out.push(f(xs.get(i))); i += 1; }
+            return out;
+        });
+
+        println(stats.doc(), " | has_sum=", stats.has("sum"), " | keys=", stats.keys());
+        let data = cadm.iter.map(cadm.list.of(1, 2, 3, 4), |x| -> x * 10);
+        println("sum=", cadm.math.stats.sum(data), " mean=", cadm.math.stats.mean(data));
+
+        // Bootstrapped builtins are also callable from channel workers.
+        let ch = cadm.channel("queue", 8);
+        let out = cadm.channel("queue", 8);
+        ch.run_worker(|| -> {
+            while true {
+                let xs = cadm.await_incoming();
+                out.send(cadm.math.stats.mean(xs));
+            }
+        });
+        ch.send(cadm.list.of(10, 20, 30));
+        cadm.converge(ch);
+        println("worker_mean=", out.await_recv());
+    "#;
+    assert_eq!(
+        run(src),
+        "Statistics helpers | has_sum=true | keys=[\"mean\", \"sum\"]\nsum=100 mean=25\nworker_mean=25\n"
+    );
+    assert!(fails("cadm.define(\"json.parse.bad\", 1);").contains("member already exists"));
+}

@@ -200,7 +200,7 @@ impl StdModule for ChanModule {
                 let ch = arg_chan_recv(a, 0, "run_worker")?;
                 match &a[1] {
                     Value::Closure(c) => {
-                        let arity = ctx.rt.module.functions[c.func as usize].arity;
+                        let arity = ctx.rt.closure_arity(c);
                         if arity != 0 {
                             return Err(VmError::rt(format!("run_worker: worker functions take no arguments, this takes {arity}")));
                         }

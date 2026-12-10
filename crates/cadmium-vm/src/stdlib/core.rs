@@ -98,5 +98,17 @@ impl StdModule for CoreModule {
         lib.register("clone", Arity::Exactly(1), "clone(value) -> value", "Deep-clones data structures (bytes, list, map) so the original remains usable after a move.", |_c, a| {
             Ok(a[0].deep_clone())
         });
+        lib.register("namespace", Arity::Range(1, 2), "namespace(path, [doc]) -> namespace", "Opens or creates a nested namespace under cadm.", |ctx, a| {
+            let p = arg_str(a, 0, "namespace")?;
+            let doc = match opt(a, 1) {
+                None => "",
+                Some(_) => arg_str(a, 1, "namespace doc")?,
+            };
+            ctx.rt.root.ensure_namespace(p, doc).map(Value::Namespace)
+        });
+        lib.register("define", Arity::Exactly(2), "define(path, value) -> value", "Defines a builtin function or value at path under cadm (creating intermediate namespaces).", |ctx, a| {
+            let p = arg_str(a, 0, "define")?;
+            ctx.rt.root.define(p, a[1].clone())
+        });
     }
 }

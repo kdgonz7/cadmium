@@ -29,6 +29,7 @@ impl VmChannel {
 pub struct Closure {
     pub func: u32,
     pub captures: Vec<Arc<VmChannel>>,
+    pub unit: Option<Arc<crate::runtime::CodeUnit>>,
 }
 
 pub struct NamespaceObj {
@@ -36,6 +37,91 @@ pub struct NamespaceObj {
     pub full_path: String,
     pub doc: String,
     pub members: RwLock<BTreeMap<String, Value>>,
+}
+
+impl NamespaceObj {
+    fn validate_segment(seg: &str, what: &str) -> VmResult<()> {
+        if seg.is_empty() {
+            return Err(VmError::rt(format!("{what}: empty namespace or member name")));
+        }
+        Ok(())
+    }
+
+    /// Walks or creates `.`-separated nested child namespaces under `self`.
+    pub fn ensure_namespace(&self, path: &str, doc: &str) -> VmResult<Arc<NamespaceObj>> {
+        let parts: Vec<&str> = path.split('.').collect();
+        for p in &parts {
+            Self::validate_segment(p, "namespace")?;
+        }
+        let mut cur_opt: Option<Arc<NamespaceObj>> = None;
+        for (idx, seg) in parts.iter().enumerate() {
+            let is_last = idx + 1 == parts.len();
+            let next = match &cur_opt {
+                None => self.ensure_child(seg, if is_last { doc } else { "" })?,
+                Some(parent) => parent.ensure_child(seg, if is_last { doc } else { "" })?,
+            };
+            cur_opt = Some(next);
+        }
+        Ok(cur_opt.expect("non-empty path"))
+    }
+
+    fn ensure_child(&self, name: &str, doc: &str) -> VmResult<Arc<NamespaceObj>> {
+        let mut g = self.members.write().unwrap_or_else(|e| e.into_inner());
+        match g.get(name).cloned() {
+            Some(Value::Namespace(ns)) => Ok(ns),
+            Some(other) => Err(VmError::rt(format!(
+                "cannot create namespace `{name}` in `{}`: member already exists as {}",
+                self.full_path,
+                other.type_name()
+            ))),
+            None => {
+                let ns = Arc::new(NamespaceObj {
+                    name: name.to_string(),
+                    full_path: format!("{}.{name}", self.full_path),
+                    doc: doc.to_string(),
+                    members: RwLock::new(BTreeMap::new()),
+                });
+                g.insert(name.to_string(), Value::Namespace(ns.clone()));
+                Ok(ns)
+            }
+        }
+    }
+
+    /// Defines a member (function, closure, or value) at `path` under `self`, creating intermediate namespaces.
+    pub fn define(&self, path: &str, val: Value) -> VmResult<Value> {
+        Self::validate_segment(path, "define")?;
+        if let Some((prefix, leaf)) = path.rsplit_once('.') {
+            Self::validate_segment(leaf, "define")?;
+            let target = self.ensure_namespace(prefix, "")?;
+            target
+                .members
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(leaf.to_string(), val.clone());
+        } else {
+            self.members
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(path.to_string(), val.clone());
+        }
+        Ok(val)
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.members
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.members
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

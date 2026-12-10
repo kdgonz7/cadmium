@@ -209,3 +209,39 @@ fn real_world_concurrent_directory_ini_and_json_pipeline() {
     let rt = run_source(&src, cap_cfg()).unwrap();
     assert_eq!(rt.captured_output(), "true 3 22083 8080 true\ncleaned=true\n");
 }
+
+#[test]
+fn bootstrap_cadm_stdlib_module_into_user_program() {
+    let std_lib_src = r#"
+        cadm.namespace("algos.seq", "Sequence algorithms written in Cadmium");
+        cadm.define("algos.seq.range", |start, end| -> {
+            let out = cadm.list.new();
+            let i = start;
+            while i < end { out = out.push(i); i += 1; }
+            return out;
+        });
+        cadm.define("algos.seq.reduce", |xs, init, f| -> {
+            let acc = init;
+            let i = 0;
+            while i < xs.len() { acc = f(acc, xs.get(i)); i += 1; }
+            return acc;
+        });
+    "#;
+    let user_src = r#"
+        let nums = cadm.algos.seq.range(1, 11);
+        let total = cadm.algos.seq.reduce(nums, 0, |a, b| -> a + b);
+        let ch = cadm.channel("queue", 4);
+        let out = cadm.channel("queue", 4);
+        ch.run_worker(|| -> {
+            while true {
+                let l = cadm.await_incoming();
+                out.send(cadm.algos.seq.reduce(l, 1, |a, b| -> a * b));
+            }
+        });
+        ch.send(cadm.algos.seq.range(1, 6));
+        cadm.converge(ch);
+        println("sum=", total, " fact5=", out.await_recv());
+    "#;
+    let rt = cadmium::bootstrap_and_run(&[std_lib_src], user_src, cap_cfg()).unwrap();
+    assert_eq!(rt.captured_output(), "sum=55 fact5=120\n");
+}

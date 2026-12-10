@@ -40,15 +40,20 @@ pub struct WorkerState {
     pub task: Mutex<Option<TaskHandle>>,
 }
 
+pub struct CodeUnit {
+    pub module: Module,
+    pub consts: Vec<Value>,
+    pub resolved: Vec<Option<Builtin>>,
+}
+
 pub struct Runtime {
     pub module: Module,
+    pub main_unit: Arc<CodeUnit>,
     pub stdlib: Stdlib,
     pub root: Arc<NamespaceObj>,
     pub cfg: RuntimeConfig,
     pub sched: Scheduler,
     pub perf: Perf,
-    pub(crate) consts: Vec<Value>,
-    pub(crate) resolved: Vec<Option<Builtin>>,
     workers: Mutex<Vec<Arc<WorkerState>>>,
     /// Bumped on every successful send/receive; used by `converge` to detect quiescence.
     activity: AtomicU64,
@@ -57,9 +62,7 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Verifies the module and resolves every builtin it calls, so unknown builtins fail
-    /// at load time rather than mid-run.
-    pub fn new(module: Module, stdlib: Stdlib, cfg: RuntimeConfig) -> VmResult<Arc<Runtime>> {
+    pub fn compile_unit(stdlib: &Stdlib, module: Module) -> VmResult<Arc<CodeUnit>> {
         module.verify().map_err(|e| VmError::Load(e.to_string()))?;
         let mut used = HashSet::new();
         for f in &module.functions {
@@ -79,7 +82,6 @@ impl Runtime {
                 resolved[idx as usize] = Some(b.clone());
             }
         }
-        let root = stdlib.root.materialize("cadm");
         let consts = module
             .consts
             .iter()
@@ -92,13 +94,19 @@ impl Runtime {
                 Const::Bytes(b) => Value::bytes(b.clone()),
             })
             .collect();
+        Ok(Arc::new(CodeUnit { module, consts, resolved }))
+    }
+
+    /// Verifies the module and materializes the `cadm` root namespace.
+    pub fn new(module: Module, stdlib: Stdlib, cfg: RuntimeConfig) -> VmResult<Arc<Runtime>> {
+        let main_unit = Self::compile_unit(&stdlib, module.clone())?;
+        let root = stdlib.root.materialize("cadm");
         Ok(Arc::new(Runtime {
             sched: Scheduler::new(cfg.lanes),
             module,
+            main_unit,
             stdlib,
             root,
-            consts,
-            resolved,
             cfg,
             perf: Perf::new(),
             workers: Mutex::new(vec![]),
@@ -108,22 +116,36 @@ impl Runtime {
         }))
     }
 
-    /// Runs the entry function on the calling thread.
+    /// Runs the entry function of the primary module on the calling thread.
     pub fn run(self: &Arc<Self>) -> VmResult<Value> {
         let mut it = Interp::new(self.clone(), None, None);
-        it.run_function(self.module.entry, vec![], &[])
+        it.run_function_in(self.main_unit.clone(), self.main_unit.module.entry, vec![], &[])
+    }
+
+    /// Compiles and runs an additional module (e.g. a bootstrap stdlib script) against this live runtime.
+    pub fn run_module(self: &Arc<Self>, module: Module) -> VmResult<Value> {
+        let unit = Self::compile_unit(&self.stdlib, module)?;
+        let entry = unit.module.entry;
+        let mut it = Interp::new(self.clone(), None, None);
+        it.run_function_in(unit, entry, vec![], &[])
+    }
+
+    pub fn closure_arity(&self, c: &Closure) -> u32 {
+        let unit = c.unit.as_ref().unwrap_or(&self.main_unit);
+        unit.module.functions[c.func as usize].arity
     }
 
     /// Invokes a named top-level function on the calling thread.
     pub fn call_function(self: &Arc<Self>, name: &str, args: Vec<Value>) -> VmResult<Value> {
         let idx = self
+            .main_unit
             .module
             .functions
             .iter()
             .position(|f| f.name == name)
             .ok_or_else(|| VmError::rt(format!("unknown function `{name}`")))? as u32;
         let mut it = Interp::new(self.clone(), None, None);
-        it.run_function(idx, args, &[])
+        it.run_function_in(self.main_unit.clone(), idx, args, &[])
     }
 
     // ---- output ---------------------------------------------------------------------
@@ -152,8 +174,7 @@ impl Runtime {
     pub fn spawn_worker(self: &Arc<Self>, chan: Arc<VmChannel>, closure: Arc<Closure>) -> Arc<WorkerState> {
         self.spawn_native_worker(chan, move |rt, st| {
             let mut it = Interp::new(rt, Some(st.channel.clone()), Some(st));
-            let caps: Vec<Arc<VmChannel>> = closure.captures.clone();
-            it.run_function(closure.func, vec![], &caps).map(|_| ())
+            it.run_closure(&closure, vec![]).map(|_| ())
         })
     }
 

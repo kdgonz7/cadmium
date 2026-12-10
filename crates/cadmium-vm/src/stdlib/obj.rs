@@ -161,7 +161,7 @@ impl StdModule for ObjModule {
                     call_args.push(a[0].clone());
                     call_args.extend(a[2..].iter().cloned());
                     let mut it = Interp::new(ctx.rt.clone(), ctx.current.cloned(), ctx.worker.cloned());
-                    it.run_function(closure.func, call_args, &closure.captures)
+                    it.run_closure(&closure, call_args)
                 },
             );
         });
