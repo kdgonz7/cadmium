@@ -1,19 +1,25 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Cadmium Documentation — Channel-Only Concurrency Language</title>
-  <meta name="description" content="Official documentation for Cadmium: channel-only programming language, pi-calculus concurrency, stack VM, Go-style stdlib, and API reference.">
+  <meta name="description"
+    content="Official documentation for Cadmium: channel-only programming language, pi-calculus concurrency, stack VM, Go-style stdlib, and API reference.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
 </head>
+
 <body>
   <header class="site-header">
     <div class="header-left">
-      <button type="button" id="menu-toggle" class="menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button>
+      <button type="button" id="menu-toggle" class="menu-btn" aria-label="Toggle navigation"
+        aria-expanded="false">Menu</button>
       <a href="#overview" class="brand">
         <span class="brand-mark">Cadmium</span>
         <span class="brand-sub">Language &amp; Runtime Documentation</span>
@@ -21,7 +27,8 @@
     </div>
     <div class="header-controls">
       <div class="search-wrap">
-        <input id="global-search" class="search-input" type="search" placeholder="Search guides and stdlib..." aria-label="Search documentation">
+        <input id="global-search" class="search-input" type="search" placeholder="Search guides and stdlib..."
+          aria-label="Search documentation">
         <span class="search-hint">/</span>
       </div>
       <button type="button" id="theme-toggle" class="theme-btn" aria-label="Toggle color theme">Dark</button>
@@ -71,10 +78,11 @@
 
       <section id="overview" class="doc-section">
         <div class="hero">
-          <p class="eyebrow">Rust-Backed Concurrent Language</p>
           <h1>Cadmium</h1>
           <p class="lead">
-            Cadmium replaces mutable variable slots with first-class channels. Every binding opens a one-slot channel, closures capture channel handles directly, and multi-channel concurrency is built into the execution model with configurable schedulers and pi-calculus capabilities.
+            Cadmium replaces mutable variable slots with first-class channels. Every binding opens a one-slot channel,
+            closures capture channel handles directly, and multi-channel concurrency is built into the execution model
+            with configurable schedulers and pi-calculus capabilities.
           </p>
           <div class="hero-links">
             <a class="btn-primary" href="#getting-started">Get Started</a>
@@ -86,24 +94,32 @@
         <div class="card-grid">
           <div class="card">
             <h3 class="card-title">Channels Instead of Slots</h3>
-            <p>Every <code>let</code> binding opens a one-slot <code>latest</code> channel. Reading peeks cleanly; assigning pushes a new value; closures capture shared channel references directly.</p>
+            <p>Every <code>let</code> binding opens a one-slot <code>latest</code> channel. Reading peeks cleanly;
+              assigning pushes a new value; closures capture shared channel references directly.</p>
           </div>
           <div class="card">
             <h3 class="card-title">First-Class Scheduling</h3>
-            <p>Open channels in <code>queue</code>, <code>drop_newest</code>, <code>drop_oldest</code>, <code>mutex</code>, or <code>latest</code> mode backed by dedicated OS threads, round-robin lanes, or weighted lottery workers.</p>
+            <p>Open channels in <code>queue</code>, <code>drop_newest</code>, <code>drop_oldest</code>,
+              <code>mutex</code>, or <code>latest</code> mode backed by dedicated OS threads, round-robin lanes, or
+              weighted lottery workers.</p>
           </div>
           <div class="card">
             <h3 class="card-title">Pi-Calculus Safety</h3>
-            <p>Enforce directional <code>sender</code> and <code>receiver</code> handles, compose <code>fan_in</code>, <code>fan_out</code>, and <code>select</code> topologies, and exchange typed one-shot replies with <code>pi.request</code>.</p>
+            <p>Enforce directional <code>sender</code> and <code>receiver</code> handles, compose <code>fan_in</code>,
+              <code>fan_out</code>, and <code>select</code> topologies, and exchange typed one-shot replies with
+              <code>pi.request</code>.</p>
           </div>
           <div class="card">
             <h3 class="card-title">Self-Hosted Stdlib</h3>
-            <p>First-class nested <code>Namespace</code> objects and <code>cadm.define</code> power Go-style <code>flow</code>, <code>sync</code>, <code>context</code>, <code>iter</code>, <code>result</code>, and <code>strings</code> modules written purely in Cadmium.</p>
+            <p>First-class nested <code>Namespace</code> objects and <code>cadm.define</code> power Go-style
+              <code>flow</code>, <code>sync</code>, <code>context</code>, <code>iter</code>, <code>result</code>, and
+              <code>strings</code> modules written purely in Cadmium.</p>
           </div>
         </div>
 
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — Shared Channel Workers</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — Shared Channel Workers</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">#[cadm_enable(shared_channel_state)] // allows a shared zero-copy buffer across channels
 
 let x = cadm.channel();
@@ -129,11 +145,14 @@ cadm.converge(x, y); // waits for quiescence, closes x and y, joins workers</cod
       <section id="getting-started" class="doc-section">
         <h2>Getting Started &amp; CLI</h2>
         <p>
-          Cadmium is organized as a Cargo workspace built on Rust. You can run all workspace tests, execute <code>.cadm</code> programs, compile source files into standalone <code>.cdmv</code> bytecode binaries, disassemble IR, benchmark the multithreaded INI parser, or inspect the standard library directly from the CLI.
+          Cadmium is organized as a Cargo workspace built on Rust. You can run all workspace tests, execute
+          <code>.cadm</code> programs, compile source files into standalone <code>.cdmv</code> bytecode binaries,
+          disassemble IR, benchmark the multithreaded INI parser, or inspect the standard library directly from the CLI.
         </p>
 
         <div class="code-block">
-          <div class="code-bar"><span>Shell — Build, Test &amp; Run Examples</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Shell — Build, Test &amp; Run Examples</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-shell">cargo test --workspace
 
 cargo run -p cadmium -- run examples/hello.cadm
@@ -154,23 +173,28 @@ cargo run -p cadmium -- run examples/ini_bench.cadm</code></pre>
             <tbody>
               <tr>
                 <td><code>cadmium run &lt;file.cadm | file.cdmv&gt; [--lanes N]</code></td>
-                <td>Compiles and executes a source script or loads precompiled <code>CDMV</code> bytecode on the CadmiumVM with <code>N</code> pooled scheduler lanes.</td>
+                <td>Compiles and executes a source script or loads precompiled <code>CDMV</code> bytecode on the
+                  CadmiumVM with <code>N</code> pooled scheduler lanes.</td>
               </tr>
               <tr>
                 <td><code>cadmium compile &lt;file.cadm&gt; [-o &lt;out.cdmv&gt;]</code></td>
-                <td>Compiles Cadmium source into IR and emits portable <code>CDMV</code> bytecode (defaults to <code>&lt;stem&gt;.cdmv</code>).</td>
+                <td>Compiles Cadmium source into IR and emits portable <code>CDMV</code> bytecode (defaults to
+                  <code>&lt;stem&gt;.cdmv</code>).</td>
               </tr>
               <tr>
                 <td><code>cadmium disasm &lt;file.cadm | file.cdmv&gt;</code></td>
-                <td>Renders human-readable disassembly using <code>cadmium_ir::TextBackend</code>, annotated with string constants and instruction offsets.</td>
+                <td>Renders human-readable disassembly using <code>cadmium_ir::TextBackend</code>, annotated with string
+                  constants and instruction offsets.</td>
               </tr>
               <tr>
                 <td><code>cadmium ini &lt;file.ini&gt; [--workers N] [--exec mode] [--bench]</code></td>
-                <td>Runs the Cadmium-implemented parallel INI parser across <code>N</code> workers with <code>thread</code>, <code>round_robin</code>, or <code>lottery</code> scheduling.</td>
+                <td>Runs the Cadmium-implemented parallel INI parser across <code>N</code> workers with
+                  <code>thread</code>, <code>round_robin</code>, or <code>lottery</code> scheduling.</td>
               </tr>
               <tr>
                 <td><code>cadmium stdlib [--json] [-o &lt;out&gt;]</code></td>
-                <td>Exports all Rust-backed and Cadmium-bootstrapped standard library functions and nested namespaces in text or hierarchical JSON form.</td>
+                <td>Exports all Rust-backed and Cadmium-bootstrapped standard library functions and nested namespaces in
+                  text or hierarchical JSON form.</td>
               </tr>
             </tbody>
           </table>
@@ -180,7 +204,9 @@ cargo run -p cadmium -- run examples/ini_bench.cadm</code></pre>
       <section id="language" class="doc-section">
         <h2>Language Fundamentals &amp; Control Flow</h2>
         <p>
-          Cadmium uses a recursive-descent and precedence-climbing parser backed by a dedicated lexer, constant folder, and IR code generator. Expressions support standard algebraic operator precedence, comparisons, short-circuit boolean logic, closures, and object member dispatch.
+          Cadmium uses a recursive-descent and precedence-climbing parser backed by a dedicated lexer, constant folder,
+          and IR code generator. Expressions support standard algebraic operator precedence, comparisons, short-circuit
+          boolean logic, closures, and object member dispatch.
         </p>
 
         <h3>Value Types</h3>
@@ -195,27 +221,34 @@ cargo run -p cadmium -- run examples/ini_bench.cadm</code></pre>
             <tbody>
               <tr>
                 <td><code>null</code>, <code>bool</code>, <code>int</code>, <code>float</code></td>
-                <td>Copyable scalar primitives. Standard arithmetic (<code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, <code>**</code>), unary <code>-</code>/<code>!</code>, and short-circuit <code>&amp;&amp;</code> / <code>||</code>.</td>
+                <td>Copyable scalar primitives. Standard arithmetic (<code>+</code>, <code>-</code>, <code>*</code>,
+                  <code>/</code>, <code>%</code>, <code>**</code>), unary <code>-</code>/<code>!</code>, and
+                  short-circuit <code>&amp;&amp;</code> / <code>||</code>.</td>
               </tr>
               <tr>
                 <td><code>str</code></td>
-                <td>Immutable UTF-8 strings supporting <code>+</code> concatenation and type methods from <code>cadm.str.*</code>.</td>
+                <td>Immutable UTF-8 strings supporting <code>+</code> concatenation and type methods from
+                  <code>cadm.str.*</code>.</td>
               </tr>
               <tr>
                 <td><code>bytes</code>, <code>shared</code></td>
-                <td>Byte buffers created via <code>b"..."</code> or <code>cadm.buffer(...)</code>. <code>bytes</code> obeys move semantics; <code>shared</code> shares an atomic reference count across sends.</td>
+                <td>Byte buffers created via <code>b"..."</code> or <code>cadm.buffer(...)</code>. <code>bytes</code>
+                  obeys move semantics; <code>shared</code> shares an atomic reference count across sends.</td>
               </tr>
               <tr>
                 <td><code>list</code>, <code>map</code></td>
-                <td>Immutable copy-on-update collections constructed via <code>cadm.list.*</code>, <code>cadm.map.*</code>, and <code>cadm.obj.*</code>. Subject to move semantics.</td>
+                <td>Immutable copy-on-update collections constructed via <code>cadm.list.*</code>,
+                  <code>cadm.map.*</code>, and <code>cadm.obj.*</code>. Subject to move semantics.</td>
               </tr>
               <tr>
                 <td><code>chan</code></td>
-                <td>Handle to a concurrent channel with a pi-calculus capability tag (<code>Both</code>, <code>SendOnly</code>, or <code>RecvOnly</code>).</td>
+                <td>Handle to a concurrent channel with a pi-calculus capability tag (<code>Both</code>,
+                  <code>SendOnly</code>, or <code>RecvOnly</code>).</td>
               </tr>
               <tr>
                 <td><code>closure</code>, <code>namespace</code>, <code>native_fn</code></td>
-                <td>First-class callables and runtime namespace objects stored under the <code>cadm</code> root tree.</td>
+                <td>First-class callables and runtime namespace objects stored under the <code>cadm</code> root tree.
+                </td>
               </tr>
             </tbody>
           </table>
@@ -223,11 +256,16 @@ cargo run -p cadmium -- run examples/ini_bench.cadm</code></pre>
 
         <h3>Control Flow, Optional Capture &amp; Await Optimization</h3>
         <p>
-          The <code>if (expr) |name| { ... }</code> capture syntax binds a truthy, non-null result into <code>name</code> inside the branch. At compile time, pure loops matching <code>while true { if (cadm.read_incoming()) |msg| { ... } }</code> are automatically lowered into zero-polling <code>cadm.await_incoming()</code> calls that park the worker directly on the channel's condition variable.
+          The <code>if (expr) |name| { ... }</code> capture syntax binds a truthy, non-null result into
+          <code>name</code> inside the branch. At compile time, pure loops matching
+          <code>while true { if (cadm.read_incoming()) |msg| { ... } }</code> are automatically lowered into
+          zero-polling <code>cadm.await_incoming()</code> calls that park the worker directly on the channel's condition
+          variable.
         </p>
 
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — Functions, Closures &amp; Capture</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — Functions, Closures &amp; Capture</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">fn make_counter(start) {
     let n = start;
     // Closure captures `n`'s channel cell by reference
@@ -248,7 +286,9 @@ println("square(7) = ", square(7));</code></pre>
 
         <div class="callout">
           <p class="callout-title">Loop Scoping &amp; Worker Captures</p>
-          <p>Every <code>let</code> binding inside a <code>while</code> body allocates a fresh channel cell per iteration, so spawning multiple workers inside a loop captures each iteration's binding cleanly without cross-iteration aliasing.</p>
+          <p>Every <code>let</code> binding inside a <code>while</code> body allocates a fresh channel cell per
+            iteration, so spawning multiple workers inside a loop captures each iteration's binding cleanly without
+            cross-iteration aliasing.</p>
         </div>
       </section>
 
@@ -257,11 +297,15 @@ println("square(7) = ", square(7));</code></pre>
 
         <h3>First-Class Namespaces</h3>
         <p>
-          <code>cadm</code> is not a special syntax prefix—it is a first-class <code>Namespace</code> object loaded by the VM via <code>LoadRoot</code>. Every module (such as <code>cadm.json</code> or user-created sub-namespaces like <code>cadm.math.stats</code>) is also a first-class object that can be bound to variables, passed to functions, and inspected at runtime.
+          <code>cadm</code> is not a special syntax prefix—it is a first-class <code>Namespace</code> object loaded by
+          the VM via <code>LoadRoot</code>. Every module (such as <code>cadm.json</code> or user-created sub-namespaces
+          like <code>cadm.math.stats</code>) is also a first-class object that can be bound to variables, passed to
+          functions, and inspected at runtime.
         </p>
 
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — First-Class Namespaces &amp; Typed Objects</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — First-Class Namespaces &amp; Typed Objects</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">// Namespaces are values
 let j = cadm.json;
 let parsed = j.parse("{\"service\":\"gateway\",\"port\":8080}");
@@ -281,18 +325,26 @@ println(user.greet(), " | type=", cadm.obj.type(user));</code></pre>
 
         <h3>Move Semantics &amp; Explicit Cloning</h3>
         <p>
-          To pass structured data safely between concurrent channels without unintended aliasing, <code>Bytes</code>, <code>List</code>, and <code>Map</code> values move when bound to another variable with <code>let</code>, assigned, or sent across channels via <code>send()</code>, <code>pi.request()</code>, or <code>pi.reply()</code>. Attempting to read from a moved cell triggers a deterministic runtime error: <code>use of moved value</code>.
+          To pass structured data safely between concurrent channels without unintended aliasing, <code>Bytes</code>,
+          <code>List</code>, and <code>Map</code> values move when bound to another variable with <code>let</code>,
+          assigned, or sent across channels via <code>send()</code>, <code>pi.request()</code>, or
+          <code>pi.reply()</code>. Attempting to read from a moved cell triggers a deterministic runtime error:
+          <code>use of moved value</code>.
         </p>
         <ul>
-          <li><strong>Ownership transfer:</strong> Moving transfers ownership cleanly without duplicating large payloads until you explicitly request a copy with <code>cadm.clone(val)</code>.</li>
-          <li><strong>Shared buffers:</strong> Declaring <code>let shared buf = ...</code> under <code>#[cadm_enable(shared_channel_state)]</code> preserves a shared reference count across sends, inspectable with <code>cadm.refs(buf)</code>.</li>
+          <li><strong>Ownership transfer:</strong> Moving transfers ownership cleanly without duplicating large payloads
+            until you explicitly request a copy with <code>cadm.clone(val)</code>.</li>
+          <li><strong>Shared buffers:</strong> Declaring <code>let shared buf = ...</code> under
+            <code>#[cadm_enable(shared_channel_state)]</code> preserves a shared reference count across sends,
+            inspectable with <code>cadm.refs(buf)</code>.</li>
         </ul>
       </section>
 
       <section id="concurrency" class="doc-section">
         <h2>Channels &amp; Pi-Calculus</h2>
         <p>
-          Channels are created with <code>cadm.channel([mode, capacity, exec])</code>. You can tune backpressure behavior independently from how the channel's worker is scheduled.
+          Channels are created with <code>cadm.channel([mode, capacity, exec])</code>. You can tune backpressure
+          behavior independently from how the channel's worker is scheduled.
         </p>
 
         <div class="table-wrap">
@@ -306,19 +358,25 @@ println(user.greet(), " | type=", cadm.obj.type(user));</code></pre>
             <tbody>
               <tr>
                 <td><code>mode</code></td>
-                <td><code>"queue"</code> (default, blocks/queues sends), <code>"drop_newest"</code> (drops incoming when full), <code>"drop_oldest"</code> (evicts oldest when full), <code>"mutex"</code> (capacity 1, rejects newcomers), <code>"latest"</code> (capacity 1, overwrites with newest).</td>
+                <td><code>"queue"</code> (default, blocks/queues sends), <code>"drop_newest"</code> (drops incoming when
+                  full), <code>"drop_oldest"</code> (evicts oldest when full), <code>"mutex"</code> (capacity 1, rejects
+                  newcomers), <code>"latest"</code> (capacity 1, overwrites with newest).</td>
               </tr>
               <tr>
                 <td><code>exec</code></td>
-                <td><code>"thread"</code> (default, dedicated OS thread), <code>"round_robin"</code> (distributed across pooled worker lanes), <code>"lottery"</code> (load-weighted randomized assignment across lanes).</td>
+                <td><code>"thread"</code> (default, dedicated OS thread), <code>"round_robin"</code> (distributed across
+                  pooled worker lanes), <code>"lottery"</code> (load-weighted randomized assignment across lanes).</td>
               </tr>
               <tr>
                 <td>Bit-Level Reads</td>
-                <td><code>read_bit()</code> and <code>await_bit()</code> stream individual MSB-first bits from messages encoded on a channel.</td>
+                <td><code>read_bit()</code> and <code>await_bit()</code> stream individual MSB-first bits from messages
+                  encoded on a channel.</td>
               </tr>
               <tr>
                 <td>Clean Channel Reads</td>
-                <td><code>ch.recv_ok()</code> blocks until either a message arrives (<code>{ok: true, value: v}</code>) or the channel closes and drains (<code>{ok: false, value: null}</code>), matching Go's comma-ok receive idiom without throwing on close.</td>
+                <td><code>ch.recv_ok()</code> blocks until either a message arrives (<code>{ok: true, value: v}</code>)
+                  or the channel closes and drains (<code>{ok: false, value: null}</code>), matching Go's comma-ok
+                  receive idiom without throwing on close.</td>
               </tr>
             </tbody>
           </table>
@@ -326,11 +384,16 @@ println(user.greet(), " | type=", cadm.obj.type(user));</code></pre>
 
         <h3>Pi-Calculus Capabilities &amp; One-Shot Request/Reply</h3>
         <p>
-          Enforce protocol invariants by restricting channels to <code>SendOnly</code> (<code>ch.sender()</code> / <code>cadm.pi.sender(ch)</code>) or <code>RecvOnly</code> (<code>ch.receiver()</code> / <code>cadm.pi.receiver(ch)</code>) before sharing them. Built-in request/reply implements the pi-calculus private reply pattern (ν r): each call creates a single-use reply channel, wraps <code>{payload, reply}</code>, and returns the server's response synchronously or asynchronously.
+          Enforce protocol invariants by restricting channels to <code>SendOnly</code> (<code>ch.sender()</code> /
+          <code>cadm.pi.sender(ch)</code>) or <code>RecvOnly</code> (<code>ch.receiver()</code> /
+          <code>cadm.pi.receiver(ch)</code>) before sharing them. Built-in request/reply implements the pi-calculus
+          private reply pattern (ν r): each call creates a single-use reply channel, wraps
+          <code>{payload, reply}</code>, and returns the server's response synchronously or asynchronously.
         </p>
 
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — Pi-Calculus Request/Reply Server</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — Pi-Calculus Request/Reply Server</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">let srv = cadm.channel("queue", 16, "round_robin");
 
 srv.run_worker(|| -> {
@@ -353,7 +416,9 @@ cadm.converge(srv);</code></pre>
       <section id="go-stdlib" class="doc-section">
         <h2>Go-Style Modules Written in Cadmium</h2>
         <p>
-          Every runtime automatically bootstraps six Go-inspired standard library namespaces implemented purely in Cadmium (<code>.cadm</code>) on top of channels, pi-calculus request/reply actors, and first-class typed objects.
+          Every runtime automatically bootstraps six Go-inspired standard library namespaces implemented purely in
+          Cadmium (<code>.cadm</code>) on top of channels, pi-calculus request/reply actors, and first-class typed
+          objects.
         </p>
 
         <div class="table-wrap">
@@ -367,27 +432,41 @@ cadm.converge(srv);</code></pre>
             <tbody>
               <tr>
                 <td><code>cadm.flow</code></td>
-                <td>Multi-channel single-receiver <code>fan_in</code> / <code>fan_in_cap</code>, broadcast <code>fan_out</code>, round-robin <code>distribute</code>, concurrent <code>worker_pool</code>, chained <code>pipeline</code>, <code>map_chan</code>, <code>filter_chan</code>, <code>batch</code>, <code>pubsub</code>, <code>from_list</code>, and <code>collect</code>.</td>
+                <td>Multi-channel single-receiver <code>fan_in</code> / <code>fan_in_cap</code>, broadcast
+                  <code>fan_out</code>, round-robin <code>distribute</code>, concurrent <code>worker_pool</code>,
+                  chained <code>pipeline</code>, <code>map_chan</code>, <code>filter_chan</code>, <code>batch</code>,
+                  <code>pubsub</code>, <code>from_list</code>, and <code>collect</code>.</td>
               </tr>
               <tr>
                 <td><code>cadm.sync</code></td>
-                <td>Token-channel <code>mutex</code> and counting <code>semaphore</code>, plus actor-backed <code>wait_group</code>, <code>once</code>, and serialized <code>atomic</code> cells (with <code>compare_and_swap</code> and <code>update</code>).</td>
+                <td>Token-channel <code>mutex</code> and counting <code>semaphore</code>, plus actor-backed
+                  <code>wait_group</code>, <code>once</code>, and serialized <code>atomic</code> cells (with
+                  <code>compare_and_swap</code> and <code>update</code>).</td>
               </tr>
               <tr>
                 <td><code>cadm.context</code></td>
-                <td>Cooperative cancellation and deadline propagation: <code>background</code>, <code>with_cancel</code>, <code>with_parent_cancel</code>, <code>with_timeout</code>, <code>with_parent_timeout</code>, and scoped key/value lookup via <code>with_value</code>.</td>
+                <td>Cooperative cancellation and deadline propagation: <code>background</code>,
+                  <code>with_cancel</code>, <code>with_parent_cancel</code>, <code>with_timeout</code>,
+                  <code>with_parent_timeout</code>, and scoped key/value lookup via <code>with_value</code>.</td>
               </tr>
               <tr>
                 <td><code>cadm.iter</code></td>
-                <td>Functional sequence combinators and algorithms: <code>range</code>, <code>range_step</code>, <code>map</code>, <code>filter</code>, <code>reduce</code>, <code>any</code>, <code>all</code>, <code>find</code>, <code>zip</code>, <code>chunk</code>, <code>flatten</code>, <code>unique</code>, merge <code>sort</code> / <code>sort_by</code>, <code>group_by</code>, and <code>sum</code>.</td>
+                <td>Functional sequence combinators and algorithms: <code>range</code>, <code>range_step</code>,
+                  <code>map</code>, <code>filter</code>, <code>reduce</code>, <code>any</code>, <code>all</code>,
+                  <code>find</code>, <code>zip</code>, <code>chunk</code>, <code>flatten</code>, <code>unique</code>,
+                  merge <code>sort</code> / <code>sort_by</code>, <code>group_by</code>, and <code>sum</code>.</td>
               </tr>
               <tr>
                 <td><code>cadm.result</code></td>
-                <td>Typed <code>Result</code> values (<code>ok</code>, <code>err</code>) with monadic <code>.map()</code>, <code>.and_then()</code>, <code>.unwrap()</code>, <code>.unwrap_or()</code>, and backoff <code>result.retry(attempts, delay_ms, fn)</code>.</td>
+                <td>Typed <code>Result</code> values (<code>ok</code>, <code>err</code>) with monadic
+                  <code>.map()</code>, <code>.and_then()</code>, <code>.unwrap()</code>, <code>.unwrap_or()</code>, and
+                  backoff <code>result.retry(attempts, delay_ms, fn)</code>.</td>
               </tr>
               <tr>
                 <td><code>cadm.strings</code></td>
-                <td>Extended text helpers: <code>pad_left</code>, <code>pad_right</code>, <code>lines</code>, <code>words</code>, <code>count</code>, <code>reverse</code>, <code>truncate</code>, and <code>join_map</code>.</td>
+                <td>Extended text helpers: <code>pad_left</code>, <code>pad_right</code>, <code>lines</code>,
+                  <code>words</code>, <code>count</code>, <code>reverse</code>, <code>truncate</code>, and
+                  <code>join_map</code>.</td>
               </tr>
             </tbody>
           </table>
@@ -395,7 +474,8 @@ cadm.converge(srv);</code></pre>
 
         <h3>Multi-Channel Fan-In &amp; Concurrent Worker Pool</h3>
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — Multi-Channel Single-Receiver Pipeline</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — Multi-Channel Single-Receiver Pipeline</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">let ctx = cadm.context.with_timeout(2000);
 let processed = cadm.sync.atomic(0);
 
@@ -435,7 +515,8 @@ println("processed=", processed.get(), " groups=", by_dept.keys());</code></pre>
 
         <h3>WaitGroup, Once, Semaphore &amp; Atomic Synchronization</h3>
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — Coordinating Concurrent Workers</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — Coordinating Concurrent Workers</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">let wg = cadm.sync.wait_group();
 let sem = cadm.sync.semaphore(2);
 let once = cadm.sync.once();
@@ -466,11 +547,14 @@ println("total=", sum.get()); // total=100</code></pre>
       <section id="stdlib-reference" class="doc-section">
         <h2>Interactive Standard Library Reference</h2>
         <p>
-          Browse all functions and nested namespaces exported by the Cadmium runtime—combining Rust-backed system primitives and Cadmium-bootstrapped libraries.
+          Browse all functions and nested namespaces exported by the Cadmium runtime—combining Rust-backed system
+          primitives and Cadmium-bootstrapped libraries.
         </p>
 
         <div class="stdlib-toolbar">
-          <input id="stdlib-filter" class="stdlib-filter" type="search" placeholder="Filter by function name, signature, or description..." aria-label="Filter standard library entries">
+          <input id="stdlib-filter" class="stdlib-filter" type="search"
+            placeholder="Filter by function name, signature, or description..."
+            aria-label="Filter standard library entries">
           <span id="stdlib-summary" class="stdlib-summary">Loading standard library...</span>
         </div>
         <div id="ns-tabs" class="ns-nav" role="tablist" aria-label="Standard library namespaces"></div>
@@ -492,27 +576,35 @@ println("total=", sum.get()); // total=100</code></pre>
             <tbody>
               <tr>
                 <td><code>cadmium-chan</code></td>
-                <td>Core bounded <code>Channel&lt;T&gt;</code>, overflow policies, bit-level <code>Encode</code> reader, and multi-lane <code>Scheduler</code> (dedicated threads, round-robin, and lottery).</td>
+                <td>Core bounded <code>Channel&lt;T&gt;</code>, overflow policies, bit-level <code>Encode</code> reader,
+                  and multi-lane <code>Scheduler</code> (dedicated threads, round-robin, and lottery).</td>
               </tr>
               <tr>
                 <td><code>cadmium-ir</code></td>
-                <td>Stack-and-cell IR instructions (<code>OpenCell</code>, <code>LoadCell</code>, <code>MoveCell</code>, <code>StoreCell</code>, <code>LoadRoot</code>, <code>GetField</code>, <code>CallMethod</code>), structural verifier, generic <code>Backend</code> trait, <code>CadmiumVmBackend</code> (<code>CDMV</code> binary codec), and <code>TextBackend</code> disassembler.</td>
+                <td>Stack-and-cell IR instructions (<code>OpenCell</code>, <code>LoadCell</code>, <code>MoveCell</code>,
+                  <code>StoreCell</code>, <code>LoadRoot</code>, <code>GetField</code>, <code>CallMethod</code>),
+                  structural verifier, generic <code>Backend</code> trait, <code>CadmiumVmBackend</code>
+                  (<code>CDMV</code> binary codec), and <code>TextBackend</code> disassembler.</td>
               </tr>
               <tr>
                 <td><code>cadmium-lang</code></td>
-                <td>Lexer, recursive-descent expression/statement parser, constant folder, move-semantics analyzer, and <code>await_incoming</code> loop optimizer.</td>
+                <td>Lexer, recursive-descent expression/statement parser, constant folder, move-semantics analyzer, and
+                  <code>await_incoming</code> loop optimizer.</td>
               </tr>
               <tr>
                 <td><code>cadmium-vm</code></td>
-                <td>Multi-unit interpreter VM, live <code>NamespaceObj</code> runtime tree, <code>Perf</code> monotonic nanosecond timers, and extensible <code>StdModule</code> infrastructure.</td>
+                <td>Multi-unit interpreter VM, live <code>NamespaceObj</code> runtime tree, <code>Perf</code> monotonic
+                  nanosecond timers, and extensible <code>StdModule</code> infrastructure.</td>
               </tr>
               <tr>
                 <td><code>cadmium-ini</code></td>
-                <td>Multithreaded INI parser written in Cadmium (<code>ini.cadm</code>) and exposed as <code>cadm.ini.*</code> and the <code>cadmium ini</code> CLI benchmark command.</td>
+                <td>Multithreaded INI parser written in Cadmium (<code>ini.cadm</code>) and exposed as
+                  <code>cadm.ini.*</code> and the <code>cadmium ini</code> CLI benchmark command.</td>
               </tr>
               <tr>
                 <td><code>cadmium</code></td>
-                <td>Umbrella crate bundling the language, pure-Cadmium Go-style stdlib auto-bootstrapper, and <code>cadmium</code> binary.</td>
+                <td>Umbrella crate bundling the language, pure-Cadmium Go-style stdlib auto-bootstrapper, and
+                  <code>cadmium</code> binary.</td>
               </tr>
             </tbody>
           </table>
@@ -520,11 +612,15 @@ println("total=", sum.get()); // total=100</code></pre>
 
         <h3>Bootstrapping Builtins in Cadmium &amp; Extending in Rust</h3>
         <p>
-          You can add namespaces and builtins either dynamically inside Cadmium code using <code>cadm.namespace(path, [doc])</code> and <code>cadm.define(path, value, [sig, doc])</code>, via <code>cadmium::bootstrap_and_run</code>, or statically in Rust by implementing <code>cadmium_vm::StdModule</code>.
+          You can add namespaces and builtins either dynamically inside Cadmium code using
+          <code>cadm.namespace(path, [doc])</code> and <code>cadm.define(path, value, [sig, doc])</code>, via
+          <code>cadmium::bootstrap_and_run</code>, or statically in Rust by implementing
+          <code>cadmium_vm::StdModule</code>.
         </p>
 
         <div class="code-block">
-          <div class="code-bar"><span>Cadmium — Bootstrapping Custom Nested Namespaces</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Cadmium — Bootstrapping Custom Nested Namespaces</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-cadmium">let stats = cadm.namespace("math.stats", "Custom statistics helpers.");
 stats.define(
     "mean",
@@ -540,7 +636,8 @@ println(cadm.math.stats.mean(cadm.list.of(10, 20, 30)));</code></pre>
         </div>
 
         <div class="code-block">
-          <div class="code-bar"><span>Rust — Implementing a StdModule</span><button type="button" class="copy-btn">Copy</button></div>
+          <div class="code-bar"><span>Rust — Implementing a StdModule</span><button type="button"
+              class="copy-btn">Copy</button></div>
           <pre><code class="lang-rust">use cadmium_vm::{Arity, StdModule, Stdlib, Value};
 
 pub struct MyModule;
@@ -586,4 +683,5 @@ impl StdModule for MyModule {
   <script src="./stdlib-data.js"></script>
   <script src="./app.js"></script>
 </body>
+
 </html>
