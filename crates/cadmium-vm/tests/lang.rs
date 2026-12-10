@@ -562,3 +562,32 @@ fn move_semantics_enforce_single_ownership_on_data_structures() {
     "#;
     assert_eq!(run(copy_ok), "42 42 ok shared\n");
 }
+
+#[test]
+fn extended_string_and_collection_builtins() {
+    let src = r#"
+        let s = "  hello world  ";
+        println("|", s.trim_start(), "|", s.trim_end(), "|");
+        println(s.trim().starts_with("hel"), " ", s.trim().ends_with("rld"));
+        println(cadm.str.index_of("abc=def", "="), " ", cadm.str.index_of("abc", "="));
+        println(cadm.str.slice("héllo", 1, 4), " ", cadm.str.char_at("héllo", 1), " ", cadm.str.char_at("x", 5));
+        println(cadm.str.lines("a\r\nb\nc"));
+
+        let l = cadm.list.new();
+        l = l.push(10);
+        l = l.push(20);
+        l = l.set(1, 99);
+        println(l);
+
+        let m1 = cadm.map.new();
+        m1 = m1.set("a", 1);
+        m1 = m1.set("b", 2);
+        let m2 = cadm.map.new().set("b", 20).set("c", 3);
+        let merged = cadm.map.merge(m1, m2);
+        println(merged.entries());
+    "#;
+    assert_eq!(
+        run(src),
+        "|hello world  |  hello world|\ntrue true\n3 -1\néll é null\n[\"a\", \"b\", \"c\"]\n[10, 99]\n[[\"a\", 1], [\"b\", 20], [\"c\", 3]]\n"
+    );
+}

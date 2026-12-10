@@ -6,5 +6,7 @@ license.workspace = true
 
 [dependencies]
 cadmium-chan = { path = "../cadmium-chan" }
+cadmium-ir = { path = "../cadmium-ir" }
+cadmium-lang = { path = "../cadmium-lang" }
 cadmium-vm = { path = "../cadmium-vm" }
 

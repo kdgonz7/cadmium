@@ -22,6 +22,8 @@ name = "cadmium-ini"
 version = "0.1.0"
 dependencies = [
  "cadmium-chan",
+ "cadmium-ir",
+ "cadmium-lang",
  "cadmium-vm",
 ]
 

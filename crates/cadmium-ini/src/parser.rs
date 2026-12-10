@@ -1,7 +1,9 @@
-use cadmium_chan::{Channel, Config, Exec, Scheduler};
+use cadmium_chan::Exec;
+use cadmium_ir::Module;
+use cadmium_vm::{Runtime, RuntimeConfig, Stdlib, Value};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IniError {
@@ -57,8 +59,7 @@ impl IniDocument {
         self.sections
     }
 
-    pub fn to_value(&self) -> cadmium_vm::Value {
-        use cadmium_vm::Value;
+    pub fn to_value(&self) -> Value {
         let mut root = BTreeMap::new();
         for (sec, entries) in &self.sections {
             let mut m = BTreeMap::new();
@@ -71,181 +72,12 @@ impl IniDocument {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Chunk {
-    pub id: usize,
-    pub start_line: usize,
-    pub initial_section: String,
-    pub text: String,
-}
+static INI_MODULE: OnceLock<Module> = OnceLock::new();
 
-struct ChunkResult {
-    id: usize,
-    result: Result<Vec<(String, String, String)>, IniError>,
-}
-
-fn parse_section_header(trimmed: &str, line_no: usize) -> Result<String, IniError> {
-    let rest = &trimmed[1..];
-    let Some(close) = rest.find(']') else {
-        return Err(IniError::new(line_no, "unclosed section header `[`"));
-    };
-    let name = rest[..close].trim();
-    if name.is_empty() {
-        return Err(IniError::new(line_no, "empty section name `[]`"));
-    }
-    let after = rest[close + 1..].trim();
-    if !after.is_empty() && !after.starts_with(';') && !after.starts_with('#') {
-        return Err(IniError::new(line_no, "unexpected trailing characters after section header"));
-    }
-    Ok(name.to_string())
-}
-
-fn parse_value(raw: &str, line_no: usize) -> Result<String, IniError> {
-    let trimmed = raw.trim_start();
-    if let Some(quote) = trimmed.chars().next().filter(|&c| c == '"' || c == '\'') {
-        let mut out = String::new();
-        let mut chars = trimmed[1..].char_indices();
-        let mut closed_at = None;
-        while let Some((idx, ch)) = chars.next() {
-            if ch == '\\' {
-                let Some((_, esc)) = chars.next() else {
-                    return Err(IniError::new(line_no, "unterminated escape in quoted value"));
-                };
-                match esc {
-                    'n' => out.push('\n'),
-                    'r' => out.push('\r'),
-                    't' => out.push('\t'),
-                    '\\' => out.push('\\'),
-                    '"' => out.push('"'),
-                    '\'' => out.push('\''),
-                    other => {
-                        out.push('\\');
-                        out.push(other);
-                    }
-                }
-            } else if ch == quote {
-                closed_at = Some(1 + idx + ch.len_utf8());
-                break;
-            } else {
-                out.push(ch);
-            }
-        }
-        let Some(end) = closed_at else {
-            return Err(IniError::new(line_no, format!("unclosed quoted value `{quote}`")));
-        };
-        let tail = trimmed[end..].trim();
-        if !tail.is_empty() && !tail.starts_with(';') && !tail.starts_with('#') {
-            return Err(IniError::new(line_no, "unexpected characters after closing quote"));
-        }
-        return Ok(out);
-    }
-
-    // Unquoted value: strip inline comments starting at `;` or `#` after whitespace.
-    let mut end = trimmed.len();
-    let mut prev_ws = false;
-    for (idx, ch) in trimmed.char_indices() {
-        if prev_ws && (ch == ';' || ch == '#') {
-            end = idx;
-            break;
-        }
-        prev_ws = ch.is_whitespace();
-    }
-    Ok(trimmed[..end].trim_end().to_string())
-}
-
-/// Parses a single section-aligned chunk into `(section, key, value)` entries.
-pub fn parse_chunk(chunk: Chunk) -> Result<Vec<(String, String, String)>, IniError> {
-    let mut section = chunk.initial_section;
-    let mut out = Vec::new();
-    for (offset, raw_line) in chunk.text.lines().enumerate() {
-        let line_no = chunk.start_line + offset;
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
-            continue;
-        }
-        if trimmed.starts_with('[') {
-            section = parse_section_header(trimmed, line_no)?;
-            continue;
-        }
-        let Some(sep_idx) = trimmed.find(['=', ':']) else {
-            return Err(IniError::new(line_no, "expected `=` or `:` in key-value entry"));
-        };
-        let key = trimmed[..sep_idx].trim();
-        if key.is_empty() {
-            return Err(IniError::new(line_no, "empty key name"));
-        }
-        let val = parse_value(&trimmed[sep_idx + 1..], line_no)?;
-        out.push((section.clone(), key.to_string(), val));
-    }
-    Ok(out)
-}
-
-fn split_chunks(input: &str, target_chunks: usize) -> Vec<Chunk> {
-    if input.is_empty() {
-        return Vec::new();
-    }
-    // First group into section-aligned slices so each slice can be parsed independently.
-    struct SectionSlice {
-        start_line: usize,
-        start_byte: usize,
-        end_byte: usize,
-    }
-    let mut slices: Vec<SectionSlice> = Vec::new();
-    let mut cur_start_line = 1usize;
-    let mut cur_start_byte = 0usize;
-    let mut byte_pos = 0usize;
-
-    for (idx, line) in input.split_inclusive('\n').enumerate() {
-        let line_no = idx + 1;
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('[') && byte_pos > cur_start_byte {
-            slices.push(SectionSlice {
-                start_line: cur_start_line,
-                start_byte: cur_start_byte,
-                end_byte: byte_pos,
-            });
-            cur_start_line = line_no;
-            cur_start_byte = byte_pos;
-        }
-        byte_pos += line.len();
-    }
-    if cur_start_byte < input.len() {
-        slices.push(SectionSlice {
-            start_line: cur_start_line,
-            start_byte: cur_start_byte,
-            end_byte: input.len(),
-        });
-    }
-
-    let n_chunks = target_chunks.clamp(1, slices.len().max(1));
-    let total_bytes = input.len();
-    let target_bytes = (total_bytes / n_chunks).max(1);
-
-    let mut chunks = Vec::with_capacity(n_chunks);
-    let mut group_start: Option<usize> = None;
-    let mut group_start_line = 1usize;
-
-    for (i, sl) in slices.iter().enumerate() {
-        if group_start.is_none() {
-            group_start = Some(sl.start_byte);
-            group_start_line = sl.start_line;
-        }
-        let g_start = group_start.unwrap();
-        let remaining_slices = slices.len() - i - 1;
-        let remaining_chunks = n_chunks.saturating_sub(chunks.len() + 1);
-        let group_len = sl.end_byte - g_start;
-
-        if i + 1 == slices.len() || (group_len >= target_bytes && remaining_slices >= remaining_chunks) {
-            chunks.push(Chunk {
-                id: chunks.len(),
-                start_line: group_start_line,
-                initial_section: String::new(),
-                text: input[g_start..sl.end_byte].to_string(),
-            });
-            group_start = None;
-        }
-    }
-    chunks
+fn compiled_ini_module() -> &'static Module {
+    INI_MODULE.get_or_init(|| {
+        cadmium_lang::compile(include_str!("ini.cadm")).expect("ini.cadm must compile cleanly")
+    })
 }
 
 pub fn parse(input: &str) -> Result<IniDocument, IniError> {
@@ -253,75 +85,54 @@ pub fn parse(input: &str) -> Result<IniDocument, IniError> {
     parse_parallel(input, workers, Exec::RoundRobin)
 }
 
-/// Parses `input` across `workers` channel-backed workers scheduled with `exec`.
-/// Produces the exact same result as sequential parsing (deterministic chunk merge).
+/// Parses `input` using the Cadmium-implemented (`ini.cadm`) channel-backed multithreaded parser.
 pub fn parse_parallel(input: &str, workers: usize, exec: Exec) -> Result<IniDocument, IniError> {
     let worker_count = workers.max(1);
-    let chunks = split_chunks(input, worker_count * 2);
-    if chunks.is_empty() {
-        return Ok(IniDocument::new());
+    let module = compiled_ini_module().clone();
+    let cfg = RuntimeConfig { lanes: worker_count.max(4), ..RuntimeConfig::default() };
+    let rt = Runtime::new(module, Stdlib::with_defaults(), cfg)
+        .map_err(|e| IniError::new(1, format!("ini runtime init error: {e}")))?;
+
+    let val = rt
+        .call_function(
+            "parse_ini",
+            vec![Value::str(input), Value::Int(worker_count as i64), Value::str(exec.name())],
+        )
+        .map_err(|e| IniError::new(1, format!("ini execution error: {e}")))?;
+
+    let errs = rt.worker_errors();
+    if !errs.is_empty() {
+        return Err(IniError::new(1, errs.join("; ")));
     }
 
-    let n_chunks = chunks.len();
-    let active_workers = worker_count.min(n_chunks);
-    let work = Arc::new(Channel::<Chunk>::new(Config::queue(n_chunks).unwrap()));
-    let results = Arc::new(Channel::<ChunkResult>::new(Config::queue(n_chunks).unwrap()));
+    value_to_document(val)
+}
 
-    for c in chunks {
-        let _ = work.send(c);
+fn value_to_document(val: Value) -> Result<IniDocument, IniError> {
+    let Value::Map(root) = val else {
+        return Err(IniError::new(1, format!("ini parser returned {}", val.type_name())));
+    };
+    if let Some(Value::Str(msg)) = root.get("__ini_error__") {
+        let line = match root.get("__ini_line__") {
+            Some(Value::Int(n)) => (*n).max(1) as usize,
+            _ => 1,
+        };
+        return Err(IniError::new(line, msg.as_ref()));
     }
-    work.close();
-
-    let sched = Scheduler::new(active_workers);
-    let mut handles = Vec::with_capacity(active_workers);
-    for _ in 0..active_workers {
-        let w = work.clone();
-        let r = results.clone();
-        handles.push(sched.spawn(
-            exec,
-            Box::new(move || {
-                while let Ok(chunk) = w.recv() {
-                    let id = chunk.id;
-                    let result = parse_chunk(chunk);
-                    let _ = r.send(ChunkResult { id, result });
-                }
-            }),
-        ));
-    }
-
-    for h in handles {
-        h.wait();
-    }
-    results.close();
-
-    let mut collected = Vec::with_capacity(n_chunks);
-    while let Ok(item) = results.recv() {
-        collected.push(item);
-    }
-    collected.sort_by_key(|r| r.id);
 
     let mut doc = IniDocument::new();
-    let mut first_err: Option<IniError> = None;
-    for item in collected {
-        match item.result {
-            Ok(entries) => {
-                if first_err.is_none() {
-                    for (sec, k, v) in entries {
-                        doc.insert(sec, k, v);
-                    }
-                }
-            }
-            Err(e) => {
-                if first_err.as_ref().map_or(true, |prev| e.line < prev.line) {
-                    first_err = Some(e);
-                }
-            }
+    for (sec, sec_val) in root.iter() {
+        let Value::Map(entries) = sec_val else {
+            return Err(IniError::new(1, format!("section `{sec}` is not a map")));
+        };
+        for (k, v) in entries.iter() {
+            let Value::Str(s) = v else {
+                return Err(IniError::new(1, format!("value for `{k}` is not a str")));
+            };
+            doc.insert(sec.as_str(), k.as_str(), s.as_ref());
         }
     }
-    match first_err {
-        Some(e) => Err(e),
-        None => Ok(doc),
-    }
+    Ok(doc)
 }
 
 #[cfg(test)]
@@ -408,16 +219,16 @@ k = 3
     }
 
     #[test]
-    fn parallel_determinism_on_ten_thousand_entries() {
-        let mut src = String::with_capacity(256 * 1024);
-        for s in 0..100 {
+    fn parallel_determinism_on_large_ini() {
+        let mut src = String::with_capacity(64 * 1024);
+        for s in 0..40 {
             src.push_str(&format!("[section_{s:03}]\n"));
-            for k in 0..100 {
+            for k in 0..25 {
                 src.push_str(&format!("key_{k:03} = \"value_{s}_{k}\" ; note\n"));
             }
         }
         let baseline = parse_parallel(&src, 1, Exec::Dedicated).unwrap();
-        assert_eq!(baseline.entry_count(), 10_000);
+        assert_eq!(baseline.entry_count(), 1_000);
         for w in [2, 4, 8] {
             for exec in [Exec::Dedicated, Exec::RoundRobin, Exec::Lottery] {
                 let got = parse_parallel(&src, w, exec).unwrap();

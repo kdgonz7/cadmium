@@ -1,0 +1,329 @@
+// Channel-backed multithreaded INI parser written in Cadmium.
+
+fn make_err(line, msg) {
+    return cadm.map.new()
+        .set("__ini_error__", msg)
+        .set("__ini_line__", line);
+}
+
+fn parse_section_header(trimmed, line_no) {
+    let close = trimmed.index_of("]");
+    if close < 0 {
+        return make_err(line_no, "unclosed section header `[`");
+    }
+    let name = trimmed.slice(1, close).trim();
+    if name == "" {
+        return make_err(line_no, "empty section name `[]`");
+    }
+    let after = trimmed.slice(close + 1, trimmed.len()).trim();
+    if after != "" && !after.starts_with(";") && !after.starts_with("#") {
+        return make_err(line_no, "unexpected trailing characters after section header");
+    }
+    return name;
+}
+
+fn parse_value(raw, line_no) {
+    let trimmed = raw.trim_start();
+    if trimmed == "" {
+        return "";
+    }
+    let first = trimmed.char_at(0);
+    if first == "\"" || first == "'" {
+        let len = trimmed.len();
+        let rest = trimmed.slice(1, len);
+        if !rest.contains("\\") {
+            let end_q = rest.index_of(first);
+            if end_q < 0 {
+                return make_err(line_no, "unclosed quoted value `" + first + "`");
+            }
+            let tail = rest.slice(end_q + 1, rest.len()).trim();
+            if tail != "" && !tail.starts_with(";") && !tail.starts_with("#") {
+                return make_err(line_no, "unexpected characters after closing quote");
+            }
+            return rest.slice(0, end_q);
+        }
+        let idx = 1;
+        let out = "";
+        let closed_at = -1;
+        while idx < len {
+            let ch = trimmed.char_at(idx);
+            if ch == "\\" {
+                if idx + 1 >= len {
+                    return make_err(line_no, "unterminated escape in quoted value");
+                }
+                let esc = trimmed.char_at(idx + 1);
+                if esc == "n" {
+                    out += "\n";
+                } else if esc == "r" {
+                    out += "\r";
+                } else if esc == "t" {
+                    out += "\t";
+                } else if esc == "\\" {
+                    out += "\\";
+                } else if esc == "\"" {
+                    out += "\"";
+                } else if esc == "'" {
+                    out += "'";
+                } else {
+                    out += "\\" + esc;
+                }
+                idx += 2;
+            } else if ch == first {
+                closed_at = idx + 1;
+                break;
+            } else {
+                out += ch;
+                idx += 1;
+            }
+        }
+        if closed_at < 0 {
+            return make_err(line_no, "unclosed quoted value `" + first + "`");
+        }
+        let tail = trimmed.slice(closed_at, len).trim();
+        if tail != "" && !tail.starts_with(";") && !tail.starts_with("#") {
+            return make_err(line_no, "unexpected characters after closing quote");
+        }
+        return out;
+    }
+
+    if !trimmed.contains(";") && !trimmed.contains("#") {
+        return trimmed.trim_end();
+    }
+
+    let len = trimmed.len();
+    let idx = 0;
+    let end = len;
+    let prev_ws = false;
+    while idx < len {
+        let ch = trimmed.char_at(idx);
+        if prev_ws && (ch == ";" || ch == "#") {
+            end = idx;
+            break;
+        }
+        prev_ws = ch == " " || ch == "\t" || ch == "\r" || ch == "\n";
+        idx += 1;
+    }
+    return trimmed.slice(0, end).trim_end();
+}
+
+fn find_delimiter(trimmed) {
+    let eq_idx = trimmed.index_of("=");
+    let col_idx = trimmed.index_of(":");
+    if eq_idx < 0 {
+        return col_idx;
+    }
+    if col_idx < 0 {
+        return eq_idx;
+    }
+    return cadm.math.min(eq_idx, col_idx);
+}
+
+fn flush_section(sections, section, cur_map) {
+    if cur_map.len() == 0 {
+        return sections;
+    }
+    if sections.has(section) {
+        return sections.set(section, cadm.map.merge(sections.get(section), cur_map));
+    }
+    return sections.set(section, cur_map);
+}
+
+fn parse_chunk(chunk) {
+    let id = chunk.get("id");
+    let start = chunk.get("start");
+    let end = chunk.get("end");
+    let lines = chunk.get("lines");
+    let section = "";
+    let sections = cadm.map.new();
+    let cur_map = cadm.map.new();
+
+    let i = start;
+    while i < end {
+        let line_no = i + 1;
+        let trimmed = lines.get(i).trim();
+        i += 1;
+
+        if trimmed == "" || trimmed.starts_with(";") || trimmed.starts_with("#") {
+            continue;
+        }
+        if trimmed.starts_with("[") {
+            let hdr = parse_section_header(trimmed, line_no);
+            if cadm.type_of(hdr) == "map" {
+                return cadm.map.new().set("id", id).set("ok", false).set("err", hdr);
+            }
+            sections = flush_section(sections, section, cur_map);
+            section = hdr;
+            cur_map = cadm.map.new();
+            continue;
+        }
+        let sep_idx = find_delimiter(trimmed);
+        if sep_idx < 0 {
+            return cadm.map.new().set("id", id).set("ok", false)
+                .set("err", make_err(line_no, "expected `=` or `:` in key-value entry"));
+        }
+        let key = trimmed.slice(0, sep_idx).trim();
+        if key == "" {
+            return cadm.map.new().set("id", id).set("ok", false)
+                .set("err", make_err(line_no, "empty key name"));
+        }
+        let raw_val = trimmed.slice(sep_idx + 1, trimmed.len());
+        let val = parse_value(raw_val, line_no);
+        if cadm.type_of(val) == "map" {
+            return cadm.map.new().set("id", id).set("ok", false).set("err", val);
+        }
+        cur_map = cur_map.set(key, val);
+    }
+    sections = flush_section(sections, section, cur_map);
+    return cadm.map.new().set("id", id).set("ok", true).set("sections", sections);
+}
+
+fn split_chunks(lines, target_chunks) {
+    let n_lines = lines.len();
+    if n_lines == 0 {
+        return cadm.list.new();
+    }
+
+    // Identify section-aligned slice boundaries [start, end).
+    let starts = cadm.list.of(0);
+    let i = 1;
+    while i < n_lines {
+        if lines.get(i).trim_start().starts_with("[") {
+            starts = starts.push(i);
+        }
+        i += 1;
+    }
+
+    let n_slices = starts.len();
+    let n_chunks = cadm.math.min(target_chunks, n_slices);
+    let target_lines = cadm.math.max(1, n_lines / n_chunks);
+
+    let chunks = cadm.list.new();
+    let group_start = -1;
+    let s_idx = 0;
+    while s_idx < n_slices {
+        let sl_start = starts.get(s_idx);
+        let sl_end = n_lines;
+        if s_idx + 1 < n_slices {
+            sl_end = starts.get(s_idx + 1);
+        }
+        if group_start < 0 {
+            group_start = sl_start;
+        }
+        let remaining_slices = n_slices - s_idx - 1;
+        let remaining_chunks = cadm.math.max(0, n_chunks - chunks.len() - 1);
+        let group_len = sl_end - group_start;
+
+        if s_idx + 1 == n_slices || (group_len >= target_lines && remaining_slices >= remaining_chunks) {
+            let chunk = cadm.map.new()
+                .set("id", chunks.len())
+                .set("start", group_start)
+                .set("end", sl_end)
+                .set("lines", lines);
+            chunks = chunks.push(chunk);
+            group_start = -1;
+        }
+        s_idx += 1;
+    }
+    return chunks;
+}
+
+fn parse_ini(text, workers, exec) {
+    if text == "" {
+        return cadm.map.new();
+    }
+    let lines = cadm.str.lines(text);
+    let chunks = split_chunks(lines, workers * 2);
+    let n_chunks = chunks.len();
+    if n_chunks == 0 {
+        return cadm.map.new();
+    }
+
+    let active = cadm.math.min(cadm.math.max(1, workers), n_chunks);
+    let cap = n_chunks + 1;
+    let dispatch = cadm.channel("queue", cap);
+    let collector = cadm.channel("queue", cap);
+
+    let c_idx = 0;
+    while c_idx < n_chunks {
+        let ch_item = chunks.get(c_idx);
+        dispatch.send(ch_item);
+        c_idx += 1;
+    }
+    dispatch.close();
+
+    let rx = dispatch.receiver();
+    let tx = collector.sender();
+    let worker_chans = cadm.list.new();
+    let k = 0;
+    while k < active {
+        let w = cadm.channel("queue", 1, exec);
+        w.run_worker(|| -> {
+            let going = true;
+            while going {
+                if (rx.try_recv()) | chunk | {
+                    let res = parse_chunk(chunk);
+                    tx.send(res);
+                } else {
+                    going = false;
+                }
+            }
+        });
+        worker_chans = worker_chans.push(w);
+        k += 1;
+    }
+
+    k = 0;
+    while k < active {
+        cadm.converge(worker_chans.get(k));
+        k += 1;
+    }
+
+    let by_id = cadm.map.new();
+    let got = 0;
+    while got < n_chunks {
+        let res = collector.await_recv();
+        let key = cadm.to_str(res.get("id"));
+        by_id = by_id.set(key, res);
+        got += 1;
+    }
+    collector.close();
+
+    let doc = cadm.map.new();
+    let best_err = null;
+    let best_line = 0;
+    let id = 0;
+    while id < n_chunks {
+        let res = by_id.get(cadm.to_str(id));
+        if res.get("ok") {
+            if best_err == null {
+                let sec_entries = res.get("sections").entries();
+                let j = 0;
+                let n_sec = sec_entries.len();
+                while j < n_sec {
+                    let pair = sec_entries.get(j);
+                    let sec_name = pair.get(0);
+                    let sec_map = pair.get(1);
+                    if doc.has(sec_name) {
+                        doc = doc.set(sec_name, cadm.map.merge(doc.get(sec_name), sec_map));
+                    } else {
+                        doc = doc.set(sec_name, sec_map);
+                    }
+                    j += 1;
+                }
+            }
+        } else {
+            let err = res.get("err");
+            let err_line = err.get("__ini_line__");
+            if best_err == null || err_line < best_line {
+                best_err = err;
+                best_line = err_line;
+            }
+        }
+        id += 1;
+    }
+
+    if best_err != null {
+        return best_err;
+    }
+    return doc;
+}

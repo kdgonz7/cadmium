@@ -110,6 +110,18 @@ impl Runtime {
         it.run_function(self.module.entry, vec![], &[])
     }
 
+    /// Invokes a named top-level function on the calling thread.
+    pub fn call_function(self: &Arc<Self>, name: &str, args: Vec<Value>) -> VmResult<Value> {
+        let idx = self
+            .module
+            .functions
+            .iter()
+            .position(|f| f.name == name)
+            .ok_or_else(|| VmError::rt(format!("unknown function `{name}`")))? as u32;
+        let mut it = Interp::new(self.clone(), None, None);
+        it.run_function(idx, args, &[])
+    }
+
     // ---- output ---------------------------------------------------------------------
 
     pub fn write_out(&self, s: &str) {
