@@ -134,6 +134,17 @@ impl Runtime {
     }
 
     pub fn spawn_worker(self: &Arc<Self>, chan: Arc<VmChannel>, closure: Arc<Closure>) -> Arc<WorkerState> {
+        self.spawn_native_worker(chan, move |rt, st| {
+            let mut it = Interp::new(rt, Some(st.channel.clone()), Some(st));
+            let caps: Vec<Arc<VmChannel>> = closure.captures.clone();
+            it.run_function(closure.func, vec![], &caps).map(|_| ())
+        })
+    }
+
+    pub fn spawn_native_worker<F>(self: &Arc<Self>, chan: Arc<VmChannel>, f: F) -> Arc<WorkerState>
+    where
+        F: FnOnce(Arc<Runtime>, Arc<WorkerState>) -> VmResult<()> + Send + 'static,
+    {
         let state = Arc::new(WorkerState {
             channel: chan.clone(),
             idle: AtomicBool::new(false),
@@ -146,10 +157,8 @@ impl Runtime {
         let handle = self.sched.spawn(
             chan.exec,
             Box::new(move || {
-                let mut it = Interp::new(rt.clone(), Some(st.channel.clone()), Some(st.clone()));
-                let caps: Vec<Arc<VmChannel>> = closure.captures.clone();
-                match it.run_function(closure.func, vec![], &caps) {
-                    Ok(_) | Err(VmError::ChannelClosed) => {}
+                match f(rt.clone(), st.clone()) {
+                    Ok(()) | Err(VmError::ChannelClosed) => {}
                     Err(e) => *st.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string()),
                 }
                 st.done.store(true, Ordering::SeqCst);

@@ -422,3 +422,92 @@ fn many_await_incoming_workers_converge_cleanly() {
     // 2 * sum(i+1 for i in 0..8) = 2 * 36 = 72
     assert_eq!(run(src), "72\n");
 }
+
+#[test]
+fn pi_calculus_capabilities_are_enforced() {
+    let src = r#"
+        let ch = cadm.channel();
+        let tx = cadm.pi.sender(ch);
+        let rx = ch.receiver();
+        tx.send(42);
+        println(rx.try_recv());
+    "#;
+    assert_eq!(run(src), "42\n");
+
+    assert!(fails("let c = cadm.channel(); let tx = c.sender(); tx.try_recv();").contains("send-only"));
+    assert!(fails("let c = cadm.channel(); let tx = c.sender(); tx.recv();").contains("send-only"));
+    assert!(fails("let c = cadm.channel(); let tx = c.sender(); tx.run_worker(|| -> {});").contains("send-only"));
+    assert!(fails("let c = cadm.channel(); let rx = c.receiver(); rx.send(1);").contains("receive-only"));
+    assert!(fails("let c = cadm.channel(); let tx = c.sender(); tx.receiver();").contains("send-only"));
+    assert!(fails("let c = cadm.channel(); let rx = c.receiver(); rx.sender();").contains("receive-only"));
+}
+
+#[test]
+fn pi_calculus_request_reply_and_async() {
+    let src = r#"
+        let srv = cadm.channel("queue", 16);
+        srv.run_worker(|| -> {
+            while true {
+                let req = cadm.await_incoming();
+                let n = cadm.pi.payload(req);
+                cadm.pi.reply(req, n * n);
+            }
+        });
+        let r1 = cadm.pi.request(srv.sender(), 6);
+        let fut = cadm.pi.request_async(srv.sender(), 9);
+        let r2 = fut.await_recv();
+        cadm.converge(srv);
+        println(r1, " ", r2);
+    "#;
+    assert_eq!(run(src), "36 81\n");
+    assert!(fails("let srv = cadm.channel(); let r = cadm.pi.request_async(srv, 1); r.send(2);").contains("receive-only"));
+    assert!(fails("let srv = cadm.channel(); srv.close(); cadm.pi.request(srv, 1);").contains("closed"));
+}
+
+#[test]
+fn pi_calculus_fan_in_fan_out_and_select() {
+    let src = r#"
+        // fan_in from 3 sources into 1 sink
+        let s1 = cadm.channel("queue", 8);
+        let s2 = cadm.channel("queue", 8);
+        let s3 = cadm.channel("queue", 8);
+        let sink = cadm.channel("queue", 32);
+        cadm.pi.fan_in(cadm.list.of(s1.receiver(), s2.receiver(), s3.receiver()), sink.sender());
+
+        let total = 0;
+        sink.run_worker(|| -> {
+            while true {
+                if (cadm.read_incoming()) | v | { total += v; }
+            }
+        });
+        s1.send(10); s2.send(20); s3.send(30);
+        cadm.converge(s1, s2, s3, sink);
+        println("fan_in=", total);
+
+        // fan_out round_robin
+        let src = cadm.channel("queue", 16);
+        let t1 = cadm.channel("queue", 16);
+        let t2 = cadm.channel("queue", 16);
+        cadm.pi.fan_out(src.receiver(), cadm.list.of(t1.sender(), t2.sender()), "round_robin");
+        src.send(1); src.send(2); src.send(3); src.send(4);
+        cadm.converge(src);
+        println("rr=", t1.await_recv() + t1.await_recv(), ",", t2.await_recv() + t2.await_recv());
+
+        // fan_out broadcast
+        let bsrc = cadm.channel("queue", 16);
+        let b1 = cadm.channel("queue", 16);
+        let b2 = cadm.channel("queue", 16);
+        cadm.pi.fan_out(bsrc, cadm.list.of(b1, b2), "broadcast");
+        bsrc.send("hi");
+        cadm.converge(bsrc);
+        println("bc=", b1.await_recv(), ",", b2.await_recv());
+
+        // pi.select
+        let a = cadm.channel();
+        let b = cadm.channel();
+        b.send(99);
+        let picked = cadm.pi.select(cadm.list.of(a.receiver(), b.receiver()));
+        println("sel=", picked.get(0), ":", picked.get(1));
+    "#;
+    assert_eq!(run(src), "fan_in=60\nrr=4,6\nbc=hi,hi\nsel=1:99\n");
+}

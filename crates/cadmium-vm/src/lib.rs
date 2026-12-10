@@ -12,4 +12,4 @@ pub mod value;
 
 pub use runtime::{Runtime, RuntimeConfig, WorkerState};
 pub use stdlib::{Arity, Ctx, StdModule, Stdlib};
-pub use value::{Closure, Value, VmChannel, VmError, VmResult};
+pub use value::{ChanCap, Closure, Value, VmChannel, VmError, VmResult};

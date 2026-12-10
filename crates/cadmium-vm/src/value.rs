@@ -31,6 +31,22 @@ pub struct Closure {
     pub captures: Vec<Arc<VmChannel>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChanCap {
+    Both,
+    SendOnly,
+    RecvOnly,
+}
+
+impl ChanCap {
+    pub fn can_send(&self) -> bool {
+        !matches!(self, ChanCap::RecvOnly)
+    }
+    pub fn can_recv(&self) -> bool {
+        !matches!(self, ChanCap::SendOnly)
+    }
+}
+
 #[derive(Clone)]
 pub enum Value {
     Null,
@@ -44,7 +60,7 @@ pub enum Value {
     Shared(Arc<Vec<u8>>),
     List(Arc<Vec<Value>>),
     Map(Arc<BTreeMap<String, Value>>),
-    Chan(Arc<VmChannel>),
+    Chan(Arc<VmChannel>, ChanCap),
     Closure(Arc<Closure>),
 }
 
@@ -54,6 +70,12 @@ impl Value {
     }
     pub fn bytes(b: Vec<u8>) -> Value {
         Value::Bytes(Arc::new(b))
+    }
+    pub fn chan(c: Arc<VmChannel>) -> Value {
+        Value::Chan(c, ChanCap::Both)
+    }
+    pub fn chan_cap(c: Arc<VmChannel>, cap: ChanCap) -> Value {
+        Value::Chan(c, cap)
     }
 
     pub fn type_name(&self) -> &'static str {
@@ -66,7 +88,7 @@ impl Value {
             Value::Bytes(_) | Value::Shared(_) => "bytes",
             Value::List(_) => "list",
             Value::Map(_) => "map",
-            Value::Chan(_) => "chan",
+            Value::Chan(_, _) => "chan",
             Value::Closure(_) => "fn",
         }
     }
@@ -83,7 +105,7 @@ impl Value {
             Value::Bytes(a) | Value::Shared(a) => Arc::strong_count(a),
             Value::List(a) => Arc::strong_count(a),
             Value::Map(a) => Arc::strong_count(a),
-            Value::Chan(a) => Arc::strong_count(a),
+            Value::Chan(a, _) => Arc::strong_count(a),
             Value::Closure(a) => Arc::strong_count(a),
             _ => return None,
         })
@@ -94,6 +116,28 @@ impl Value {
     pub fn for_send(&self) -> Value {
         match self {
             Value::Bytes(b) => Value::Bytes(Arc::new((**b).clone())),
+            other => other.clone(),
+        }
+    }
+
+    pub fn deep_clone(&self) -> Value {
+        match self {
+            Value::Bytes(b) => Value::Bytes(Arc::new((**b).clone())),
+            Value::Shared(b) => Value::Shared(Arc::new((**b).clone())),
+            Value::List(l) => Value::List(Arc::new(l.iter().map(Value::deep_clone).collect())),
+            Value::Map(m) => Value::Map(Arc::new(m.iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect())),
+            other => other.clone(),
+        }
+    }
+
+    pub fn deep_clone_for_broadcast(&self) -> Value {
+        match self {
+            Value::Bytes(b) => Value::Bytes(Arc::new((**b).clone())),
+            Value::Shared(b) => Value::Shared(b.clone()),
+            Value::List(l) => Value::List(Arc::new(l.iter().map(Value::deep_clone_for_broadcast).collect())),
+            Value::Map(m) => {
+                Value::Map(Arc::new(m.iter().map(|(k, v)| (k.clone(), v.deep_clone_for_broadcast())).collect()))
+            }
             other => other.clone(),
         }
     }
@@ -112,7 +156,7 @@ impl PartialEq for Value {
             (Bytes(a) | Shared(a), Bytes(b) | Shared(b)) => a == b,
             (List(a), List(b)) => a == b,
             (Map(a), Map(b)) => a == b,
-            (Chan(a), Chan(b)) => Arc::ptr_eq(a, b),
+            (Chan(a, _), Chan(b, _)) => Arc::ptr_eq(a, b),
             (Closure(a), Closure(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -186,7 +230,9 @@ impl fmt::Display for Value {
                 }
                 write!(f, "}}")
             }
-            Value::Chan(c) => write!(f, "chan#{}", c.id),
+            Value::Chan(c, ChanCap::Both) => write!(f, "chan#{}", c.id),
+            Value::Chan(c, ChanCap::SendOnly) => write!(f, "chan#{}(send)", c.id),
+            Value::Chan(c, ChanCap::RecvOnly) => write!(f, "chan#{}(recv)", c.id),
             Value::Closure(c) => write!(f, "<fn#{}>", c.func),
         }
     }
@@ -252,8 +298,8 @@ mod tests {
         assert_ne!(Value::Int(1), Value::str("1"));
         let a = VmChannel::new(Config::default(), Exec::Dedicated);
         let b = VmChannel::new(Config::default(), Exec::Dedicated);
-        assert_eq!(Value::Chan(a.clone()), Value::Chan(a.clone()));
-        assert_ne!(Value::Chan(a), Value::Chan(b));
+        assert_eq!(Value::chan(a.clone()), Value::chan(a.clone()));
+        assert_ne!(Value::chan(a), Value::chan(b));
     }
 
     #[test]

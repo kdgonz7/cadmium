@@ -64,7 +64,7 @@ impl StdModule for CoreModule {
                 Value::Bytes(b) | Value::Shared(b) => b.len() as i64,
                 Value::List(l) => l.len() as i64,
                 Value::Map(m) => m.len() as i64,
-                Value::Chan(c) => c.chan.len() as i64,
+                Value::Chan(c, _) => c.chan.len() as i64,
                 other => return Err(VmError::rt(format!("len() of {}", other.type_name()))),
             }))
         });

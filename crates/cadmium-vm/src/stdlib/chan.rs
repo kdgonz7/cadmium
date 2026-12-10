@@ -150,11 +150,11 @@ impl StdModule for ChanModule {
                     "latest" => Config::latest(),
                     other => return Err(VmError::rt(format!("unknown channel mode {other:?}"))),
                 };
-                Ok(Value::Chan(VmChannel::new(cfg, exec)))
+                Ok(Value::chan(VmChannel::new(cfg, exec)))
             },
         );
         lib.register("current_channel", Arity::Exactly(0), "current_channel() -> chan | null", "The channel the running worker is bound to (null on the main thread).", |ctx, _a| {
-            Ok(ctx.current.map(|c| Value::Chan(c.clone())).unwrap_or(Value::Null))
+            Ok(ctx.current.map(|c| Value::chan(c.clone())).unwrap_or(Value::Null))
         });
         lib.register("buffer", Arity::Exactly(1), "buffer(bytes | str) -> bytes", "Creates a new byte buffer (copying the input).", |_c, a| match &a[0] {
             Value::Str(s) => Ok(Value::bytes(s.as_bytes().to_vec())),
@@ -187,7 +187,7 @@ impl StdModule for ChanModule {
         });
 
         lib.register("chan.send", Arity::Exactly(2), "send(chan, value) -> bool", "Sends a value. Plain buffers are copied; shared buffers are reference counted. Returns false if the message was dropped by the channel's policy or the channel is closed.", |ctx, a| {
-            let ch = arg_chan(a, 0, "send")?;
+            let ch = arg_chan_send(a, 0, "send")?;
             let r = ch.chan.send(a[1].for_send());
             ctx.rt.bump_activity();
             Ok(Value::Bool(match r {
@@ -196,7 +196,7 @@ impl StdModule for ChanModule {
             }))
         });
         lib.register("chan.run_worker", Arity::Exactly(2), "run_worker(chan, fn) -> chan", "Binds a zero-argument function/closure to the channel and starts it per the channel's exec mode. Returns the channel.", |ctx, a| {
-            let ch = arg_chan(a, 0, "run_worker")?;
+            let ch = arg_chan_recv(a, 0, "run_worker")?;
             match &a[1] {
                 Value::Closure(c) => {
                     let arity = ctx.rt.module.functions[c.func as usize].arity;
@@ -204,21 +204,21 @@ impl StdModule for ChanModule {
                         return Err(VmError::rt(format!("run_worker: worker functions take no arguments, this takes {arity}")));
                     }
                     ctx.rt.spawn_worker(ch.clone(), c.clone());
-                    Ok(Value::Chan(ch.clone()))
+                    Ok(Value::chan(ch.clone()))
                 }
                 other => Err(VmError::rt(format!("run_worker: expected a function, got {}", other.type_name()))),
             }
         });
         lib.register("chan.recv", Arity::Exactly(1), "recv(chan) -> value", "Blocks until a message arrives. Fails if the channel is closed and drained.", |ctx, a| {
-            let ch = arg_chan(a, 0, "recv")?;
+            let ch = arg_chan_recv(a, 0, "recv")?;
             await_value(ctx, ch)
         });
         lib.register("chan.await_recv", Arity::Exactly(1), "await_recv(chan) -> value", "Blocks on the channel's condvar until a message arrives. Ends worker if closed and drained.", |ctx, a| {
-            let ch = arg_chan(a, 0, "await_recv")?;
+            let ch = arg_chan_recv(a, 0, "await_recv")?;
             await_value(ctx, ch)
         });
         lib.register("chan.try_recv", Arity::Exactly(1), "try_recv(chan) -> value | null", "Takes a message if one is queued, otherwise null; never waits.", |ctx, a| {
-            let ch = arg_chan(a, 0, "try_recv")?;
+            let ch = arg_chan_recv(a, 0, "try_recv")?;
             Ok(match ch.chan.try_recv() {
                 Some(v) => {
                     ctx.rt.bump_activity();
@@ -228,10 +228,16 @@ impl StdModule for ChanModule {
             })
         });
         lib.register("chan.poll", Arity::Exactly(1), "poll(chan) -> value | null", "Like read_incoming but for any channel: waits briefly, null if nothing arrived.", |ctx, a| {
-            poll_value(ctx, arg_chan(a, 0, "poll")?)
+            poll_value(ctx, arg_chan_recv(a, 0, "poll")?)
         });
         lib.register("chan.read_bit", Arity::Exactly(1), "read_bit(chan) -> bool | null", "Reads the next single bit from the channel's messages.", |ctx, a| {
-            poll_bit(ctx, arg_chan(a, 0, "read_bit")?)
+            poll_bit(ctx, arg_chan_recv(a, 0, "read_bit")?)
+        });
+        lib.register("chan.sender", Arity::Exactly(1), "sender(chan) -> chan", "Restricts the channel handle to send-only capability.", |_c, a| {
+            super::pi::restrict_sender(a, 0, "chan.sender")
+        });
+        lib.register("chan.receiver", Arity::Exactly(1), "receiver(chan) -> chan", "Restricts the channel handle to receive-only capability.", |_c, a| {
+            super::pi::restrict_receiver(a, 0, "chan.receiver")
         });
         lib.register("chan.close", Arity::Exactly(1), "close(chan)", "Closes the channel: no more sends; queued messages can still be received.", |_c, a| {
             arg_chan(a, 0, "close")?.chan.close();

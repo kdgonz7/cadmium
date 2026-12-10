@@ -35,10 +35,11 @@ mod coll;
 mod core;
 mod math;
 mod perfmod;
+mod pi;
 mod text;
 
 use crate::runtime::{Runtime, WorkerState};
-use crate::value::{Value, VmChannel, VmError, VmResult};
+use crate::value::{ChanCap, Value, VmChannel, VmError, VmResult};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -179,6 +180,7 @@ pub fn default_modules() -> Vec<Box<dyn StdModule>> {
     vec![
         Box::new(core::CoreModule),
         Box::new(chan::ChanModule),
+        Box::new(pi::PiModule),
         Box::new(math::MathModule),
         Box::new(text::TextModule),
         Box::new(coll::CollModule),
@@ -213,12 +215,32 @@ pub fn arg_str<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a str>
     }
 }
 
-pub fn arg_chan<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a Arc<VmChannel>> {
+pub fn arg_chan_cap<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<(&'a Arc<VmChannel>, ChanCap)> {
     match args.get(i) {
-        Some(Value::Chan(c)) => Ok(c),
+        Some(Value::Chan(c, cap)) => Ok((c, *cap)),
         Some(other) => Err(VmError::rt(format!("{what}: expected chan, got {}", other.type_name()))),
         None => Err(VmError::rt(format!("{what}: missing argument {}", i + 1))),
     }
+}
+
+pub fn arg_chan<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a Arc<VmChannel>> {
+    arg_chan_cap(args, i, what).map(|(c, _)| c)
+}
+
+pub fn arg_chan_send<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a Arc<VmChannel>> {
+    let (c, cap) = arg_chan_cap(args, i, what)?;
+    if !cap.can_send() {
+        return Err(VmError::rt("pi-calculus capability error: channel is receive-only"));
+    }
+    Ok(c)
+}
+
+pub fn arg_chan_recv<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a Arc<VmChannel>> {
+    let (c, cap) = arg_chan_cap(args, i, what)?;
+    if !cap.can_recv() {
+        return Err(VmError::rt("pi-calculus capability error: channel is send-only"));
+    }
+    Ok(c)
 }
 
 pub fn arg_bytes<'a>(args: &'a [Value], i: usize, what: &str) -> VmResult<&'a [u8]> {

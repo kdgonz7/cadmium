@@ -125,7 +125,7 @@ impl Interp {
                 }
                 Instr::CellRef(i) => {
                     let c = self.cell(i)?.clone();
-                    self.stack.push(Value::Chan(c));
+                    self.stack.push(Value::chan(c));
                 }
                 Instr::MarkShared => {
                     let v = self.pop()?;
@@ -186,7 +186,7 @@ impl Interp {
                     let mut chans = Vec::with_capacity(caps.len());
                     for c in caps {
                         match c {
-                            Value::Chan(ch) => chans.push(ch),
+                            Value::Chan(ch, _) => chans.push(ch),
                             _ => return Err(VmError::rt("closure capture is not a channel reference")),
                         }
                     }
