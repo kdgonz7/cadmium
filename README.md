@@ -67,6 +67,15 @@ cadm.converge(x, y); // the .join() in other languages
   - Data structures (`Bytes`, `List`, `Map`) move on `let`, assignment, `send`, and `pi.request`/`pi.reply`—using the source after a move raises `"use of moved value"` unless reassigned or explicitly duplicated via `cadm.clone(val)`.
   - `let shared name = ...` requires `#[cadm_enable(shared_channel_state)]`; sends share an `Arc` buffer instead of copying, measurable with `cadm.refs(val)`.
 
+## Standard Library Modules
+
+- **Core & Concurrency**: `channel`, `current_channel`, `buffer`, `converge`, `read_incoming`, `await_incoming`, `read_bit`, `await_bit`, `clone`, `refs`, `sleep`, `assert`, `print`, `println`, `len`, `type_of`, `to_str`, `to_int`, `to_float`
+- **Pi-Calculus (`cadm.pi.*`)**: `sender`, `receiver`, `fan_in`, `fan_out`, `select`, `request`, `request_async`, `payload`, `reply`
+- **Typed Objects (`cadm.obj.*`)**: `new`, `from`, `type`, `is`, `get`, `set`, `remove`, `fields`, `with`, `call`
+- **Files & Paths (`cadm.fs.*`, `cadm.path.*`)**: `fs.{read, read_bytes, write, append, exists, is_file, is_dir, mkdir, remove, remove_dir, rename, copy, list_dir, stat, temp_dir}`, `path.{join, basename, dirname, ext}`
+- **System & JSON (`cadm.env.*`, `cadm.json.*`)**: `env.{get, cwd, os, cpus}`, `json.{parse, stringify}`
+- **Collections, Text, Math, INI, Perf**: `list.*`, `map.*`, `str.*`, `bytes.*`, `math.*`, `ini.*`, `perf.*`
+
 ## Extending the Standard Library in Rust
 
 Implement `cadmium_vm::StdModule` and install it on `cadmium_vm::Stdlib`:

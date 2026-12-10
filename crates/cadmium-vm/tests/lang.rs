@@ -686,3 +686,209 @@ fn env_json_and_extended_collection_builtins() {
     assert!(fails("cadm.json.parse(\"{bad}\");").contains("json.parse"));
     assert!(fails("cadm.json.stringify(cadm.channel());").contains("json.stringify"));
 }
+
+#[test]
+fn rigorous_multi_stage_concurrent_pipeline() {
+    let src = r#"
+        let ingress = cadm.channel("queue", 64);
+        let w0 = cadm.channel("queue", 32);
+        let w1 = cadm.channel("queue", 32);
+        let w2 = cadm.channel("queue", 32);
+        let w3 = cadm.channel("queue", 32);
+        let t0 = cadm.channel("queue", 32);
+        let t1 = cadm.channel("queue", 32);
+        let t2 = cadm.channel("queue", 32);
+        let t3 = cadm.channel("queue", 32);
+        let filtered = cadm.channel("queue", 64);
+        let sink = cadm.channel("queue", 64);
+
+        cadm.pi.fan_out(ingress.receiver(), cadm.list.of(w0.sender(), w1.sender(), w2.sender(), w3.sender()), "round_robin");
+        w0.run_worker(|| -> { while true { let x = cadm.await_incoming(); t0.send(x * x); } });
+        w1.run_worker(|| -> { while true { let x = cadm.await_incoming(); t1.send(x * x); } });
+        w2.run_worker(|| -> { while true { let x = cadm.await_incoming(); t2.send(x * x); } });
+        w3.run_worker(|| -> { while true { let x = cadm.await_incoming(); t3.send(x * x); } });
+        cadm.pi.fan_in(cadm.list.of(t0.receiver(), t1.receiver(), t2.receiver(), t3.receiver()), filtered.sender());
+
+        filtered.run_worker(|| -> {
+            while true {
+                let v = cadm.await_incoming();
+                if v % 2 == 0 {
+                    sink.send(v);
+                }
+            }
+        });
+
+        let sum = 0;
+        let count = 0;
+        sink.run_worker(|| -> {
+            while true {
+                if (cadm.read_incoming()) | v | {
+                    sum += v;
+                    count += 1;
+                }
+            }
+        });
+
+        let i = 1;
+        while i <= 20 {
+            ingress.send(i);
+            i += 1;
+        }
+        cadm.converge(ingress);
+        cadm.converge(w0, w1, w2, w3);
+        cadm.converge(t0, t1, t2, t3);
+        cadm.converge(filtered);
+        cadm.converge(sink);
+        println("sum=", sum, " count=", count);
+    "#;
+    assert_eq!(run(src), "sum=1540 count=10\n");
+}
+
+#[test]
+fn rigorous_concurrent_rpc_pool() {
+    let src = r#"
+        let bus = cadm.channel("queue", 64);
+        let r1 = cadm.channel("queue", 32);
+        let r2 = cadm.channel("queue", 32);
+        cadm.pi.fan_out(bus.receiver(), cadm.list.of(r1.sender(), r2.sender()), "round_robin");
+
+        fn rpc_loop() {
+            while true {
+                let req = cadm.await_incoming();
+                let x = cadm.pi.payload(req);
+                cadm.pi.reply(req, x * 10 + 1);
+            }
+        }
+        r1.run_worker(rpc_loop);
+        r2.run_worker(rpc_loop);
+
+        let futures = cadm.list.new();
+        let i = 0;
+        while i < 20 {
+            futures = futures.push(cadm.pi.request_async(bus.sender(), i));
+            i += 1;
+        }
+        let total = 0;
+        let j = 0;
+        while j < futures.len() {
+            total += futures.get(j).await_recv();
+            j += 1;
+        }
+        cadm.converge(bus);
+        cadm.converge(r1, r2);
+        println("rpc_total=", total);
+    "#;
+    assert_eq!(run(src), "rpc_total=1920\n");
+}
+
+#[test]
+fn rigorous_bit_level_protocol_framing() {
+    let src = r#"
+        let wire = cadm.channel("queue", 8);
+        let decoded = cadm.channel("queue", 4);
+        wire.run_worker(|| -> {
+            while true {
+                let hdr = "";
+                let i = 0;
+                while i < 4 {
+                    if cadm.await_bit() { hdr += "1"; } else { hdr += "0"; }
+                    i += 1;
+                }
+                let body = "";
+                let j = 0;
+                while j < 12 {
+                    if cadm.await_bit() { body += "1"; } else { body += "0"; }
+                    j += 1;
+                }
+                decoded.send(cadm.obj.from("Frame", cadm.map.new().set("hdr", hdr).set("body", body)));
+            }
+        });
+        wire.send(b"\xb4\x5f");
+        cadm.converge(wire);
+        let frame = decoded.await_recv();
+        println(cadm.obj.type(frame), " hdr=", frame.get("hdr"), " body=", frame.get("body"));
+    "#;
+    assert_eq!(run(src), "Frame hdr=1011 body=010001011111\n");
+}
+
+#[test]
+fn rigorous_algorithms_quicksort_hof_and_mutual_recursion() {
+    let src = r#"
+        fn is_even(n) { if n == 0 { return true; } return is_odd(n - 1); }
+        fn is_odd(n) { if n == 0 { return false; } return is_even(n - 1); }
+
+        fn list_map(xs, f) {
+            let out = cadm.list.new();
+            let i = 0;
+            while i < xs.len() { out = out.push(f(xs.get(i))); i += 1; }
+            return out;
+        }
+        fn list_filter(xs, pred) {
+            let out = cadm.list.new();
+            let i = 0;
+            while i < xs.len() {
+                let v = xs.get(i);
+                if pred(v) { out = out.push(v); }
+                i += 1;
+            }
+            return out;
+        }
+        fn list_reduce(xs, init, f) {
+            let acc = init;
+            let i = 0;
+            while i < xs.len() { acc = f(acc, xs.get(i)); i += 1; }
+            return acc;
+        }
+        fn qsort(xs) {
+            if xs.len() <= 1 { return xs; }
+            let pivot = xs.get(0);
+            let rest = xs.slice(1, xs.len());
+            let lo = list_filter(rest, |x| -> x < pivot);
+            let hi = list_filter(rest, |x| -> x >= pivot);
+            return cadm.list.concat(qsort(lo), cadm.list.concat(cadm.list.of(pivot), qsort(hi)));
+        }
+
+        let sorted = qsort(cadm.list.of(9, 3, 7, 1, 8, 2, 6, 5, 4));
+        let evens = list_filter(sorted, is_even);
+        let doubled = list_map(evens, |x| -> x * 2);
+        let sum = list_reduce(doubled, 0, |a, b| -> a + b);
+        println(sorted.join(","), " | ", doubled.join(","), " | sum=", sum);
+    "#;
+    assert_eq!(run(src), "1,2,3,4,5,6,7,8,9 | 4,8,12,16 | sum=40\n");
+}
+
+#[test]
+fn rigorous_three_hop_move_and_concurrent_shared_refcounts() {
+    let src = r#"
+        #[cadm_enable(shared_channel_state)]
+        let c1 = cadm.channel("queue", 8);
+        let c2 = cadm.channel("queue", 8);
+        let c3 = cadm.channel("queue", 8);
+        let out = cadm.channel("queue", 8);
+
+        c1.run_worker(|| -> { while true { let v = cadm.await_incoming(); c2.send(v); } });
+        c2.run_worker(|| -> { while true { let v = cadm.await_incoming(); c3.send(v); } });
+        c3.run_worker(|| -> { while true { let v = cadm.await_incoming(); out.send(v); } });
+
+        let packet = cadm.obj.from("Packet", cadm.map.new().set("seq", 77));
+        c1.send(packet);
+        cadm.converge(c1);
+        cadm.converge(c2);
+        cadm.converge(c3);
+        let arrived = out.await_recv();
+        println(cadm.obj.type(arrived), " seq=", arrived.get("seq"));
+
+        let shared blob = cadm.buffer(b"shared-concurrent");
+        let base_refs = cadm.refs(blob);
+        let w1 = cadm.channel("queue", 8);
+        let w2 = cadm.channel("queue", 8);
+        let lengths = cadm.channel("queue", 8);
+        w1.run_worker(|| -> { while true { let b = cadm.await_incoming(); lengths.send(b.len()); } });
+        w2.run_worker(|| -> { while true { let b = cadm.await_incoming(); lengths.send(b.len()); } });
+        w1.send(blob);
+        w2.send(blob);
+        cadm.converge(w1, w2);
+        println("lens=", lengths.await_recv(), ",", lengths.await_recv(), " refs_restored=", cadm.refs(blob) == base_refs);
+    "#;
+    assert_eq!(run(src), "Packet seq=77\nlens=17,17 refs_restored=true\n");
+}

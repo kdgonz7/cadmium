@@ -13,7 +13,10 @@ pub struct IniError {
 
 impl IniError {
     pub fn new(line: usize, message: impl Into<String>) -> Self {
-        IniError { line, message: message.into() }
+        IniError {
+            line,
+            message: message.into(),
+        }
     }
 }
 
@@ -35,12 +38,23 @@ impl IniDocument {
         Self::default()
     }
 
-    pub fn insert(&mut self, section: impl Into<String>, key: impl Into<String>, value: impl Into<String>) {
-        self.sections.entry(section.into()).or_default().insert(key.into(), value.into());
+    pub fn insert(
+        &mut self,
+        section: impl Into<String>,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) {
+        self.sections
+            .entry(section.into())
+            .or_default()
+            .insert(key.into(), value.into());
     }
 
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
-        self.sections.get(section).and_then(|s| s.get(key)).map(String::as_str)
+        self.sections
+            .get(section)
+            .and_then(|s| s.get(key))
+            .map(String::as_str)
     }
 
     pub fn section(&self, name: &str) -> Option<&BTreeMap<String, String>> {
@@ -81,7 +95,9 @@ fn compiled_ini_module() -> &'static Module {
 }
 
 pub fn parse(input: &str) -> Result<IniDocument, IniError> {
-    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
     parse_parallel(input, workers, Exec::RoundRobin)
 }
 
@@ -89,14 +105,21 @@ pub fn parse(input: &str) -> Result<IniDocument, IniError> {
 pub fn parse_parallel(input: &str, workers: usize, exec: Exec) -> Result<IniDocument, IniError> {
     let worker_count = workers.max(1);
     let module = compiled_ini_module().clone();
-    let cfg = RuntimeConfig { lanes: worker_count.max(4), ..RuntimeConfig::default() };
+    let cfg = RuntimeConfig {
+        lanes: worker_count.max(4),
+        ..RuntimeConfig::default()
+    };
     let rt = Runtime::new(module, Stdlib::with_defaults(), cfg)
         .map_err(|e| IniError::new(1, format!("ini runtime init error: {e}")))?;
 
     let val = rt
         .call_function(
             "parse_ini",
-            vec![Value::str(input), Value::Int(worker_count as i64), Value::str(exec.name())],
+            vec![
+                Value::str(input),
+                Value::Int(worker_count as i64),
+                Value::str(exec.name()),
+            ],
         )
         .map_err(|e| IniError::new(1, format!("ini execution error: {e}")))?;
 
@@ -110,7 +133,10 @@ pub fn parse_parallel(input: &str, workers: usize, exec: Exec) -> Result<IniDocu
 
 fn value_to_document(val: Value) -> Result<IniDocument, IniError> {
     let Value::Map(root) = val else {
-        return Err(IniError::new(1, format!("ini parser returned {}", val.type_name())));
+        return Err(IniError::new(
+            1,
+            format!("ini parser returned {}", val.type_name()),
+        ));
     };
     if let Some(Value::Str(msg)) = root.get("__ini_error__") {
         let line = match root.get("__ini_line__") {
@@ -171,7 +197,10 @@ b = 'single \'quoted\' # not a comment'
 "#;
         let doc = parse(src).unwrap();
         assert_eq!(doc.get("text", "a"), Some("hello\n\t\"world\"\\"));
-        assert_eq!(doc.get("text", "b"), Some("single 'quoted' # not a comment"));
+        assert_eq!(
+            doc.get("text", "b"),
+            Some("single 'quoted' # not a comment")
+        );
     }
 
     #[test]
