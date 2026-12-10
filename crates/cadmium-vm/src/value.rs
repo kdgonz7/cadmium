@@ -2,7 +2,7 @@ use cadmium_chan::{Channel, Config, Encode, Exec};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 static NEXT_CHANNEL_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -31,6 +31,13 @@ pub struct Closure {
     pub captures: Vec<Arc<VmChannel>>,
 }
 
+pub struct NamespaceObj {
+    pub name: String,
+    pub full_path: String,
+    pub doc: String,
+    pub members: RwLock<BTreeMap<String, Value>>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChanCap {
     Both,
@@ -54,7 +61,7 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Str(Arc<str>),
-    /// Mutable-by-copy buffer: sending it to a channel copies the bytes.
+    /// Mutable-by-copy/move buffer.
     Bytes(Arc<Vec<u8>>),
     /// Shared buffer (`let shared`): sending it shares the allocation (reference counted).
     Shared(Arc<Vec<u8>>),
@@ -62,6 +69,8 @@ pub enum Value {
     Map(Arc<BTreeMap<String, Value>>),
     Chan(Arc<VmChannel>, ChanCap),
     Closure(Arc<Closure>),
+    Namespace(Arc<NamespaceObj>),
+    NativeFn(Arc<crate::stdlib::Builtin>),
 }
 
 impl Value {
@@ -89,7 +98,8 @@ impl Value {
             Value::List(_) => "list",
             Value::Map(_) => "map",
             Value::Chan(_, _) => "chan",
-            Value::Closure(_) => "fn",
+            Value::Closure(_) | Value::NativeFn(_) => "fn",
+            Value::Namespace(_) => "namespace",
         }
     }
 
@@ -107,6 +117,8 @@ impl Value {
             Value::Map(a) => Arc::strong_count(a),
             Value::Chan(a, _) => Arc::strong_count(a),
             Value::Closure(a) => Arc::strong_count(a),
+            Value::Namespace(a) => Arc::strong_count(a),
+            Value::NativeFn(a) => Arc::strong_count(a),
             _ => return None,
         })
     }
@@ -160,6 +172,8 @@ impl PartialEq for Value {
             (Map(a), Map(b)) => a == b,
             (Chan(a, _), Chan(b, _)) => Arc::ptr_eq(a, b),
             (Closure(a), Closure(b)) => Arc::ptr_eq(a, b),
+            (Namespace(a), Namespace(b)) => Arc::ptr_eq(a, b),
+            (NativeFn(a), NativeFn(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -236,6 +250,8 @@ impl fmt::Display for Value {
             Value::Chan(c, ChanCap::SendOnly) => write!(f, "chan#{}(send)", c.id),
             Value::Chan(c, ChanCap::RecvOnly) => write!(f, "chan#{}(recv)", c.id),
             Value::Closure(c) => write!(f, "<fn#{}>", c.func),
+            Value::Namespace(n) => write!(f, "<namespace {}>", n.full_path),
+            Value::NativeFn(b) => write!(f, "<native fn {}>", b.name),
         }
     }
 }

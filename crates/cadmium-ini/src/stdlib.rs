@@ -44,58 +44,60 @@ impl StdModule for IniModule {
     }
 
     fn install(&self, lib: &mut Stdlib) {
-        lib.register(
-            "ini.parse",
-            Arity::Range(1, 3),
-            "ini.parse(text, [workers, exec]) -> map",
-            "Parses an INI string in parallel across channel workers and returns a map of sections.",
-            |_c, a| {
-                let text = arg_str(a, 0, "ini.parse")?;
-                let (workers, exec) = parse_opts(a, 1, "ini.parse")?;
-                run_parse(text, workers, exec)
-            },
-        );
-        lib.register(
-            "ini.parse_file",
-            Arity::Range(1, 3),
-            "ini.parse_file(path, [workers, exec]) -> map",
-            "Reads and parses an INI file in parallel across channel workers.",
-            |_c, a| {
-                let path = arg_str(a, 0, "ini.parse_file")?;
-                let (workers, exec) = parse_opts(a, 1, "ini.parse_file")?;
-                let text = std::fs::read_to_string(path)
-                    .map_err(|e| VmError::rt(format!("ini.parse_file({path}): {e}")))?;
-                run_parse(&text, workers, exec)
-            },
-        );
-        lib.register(
-            "ini.get",
-            Arity::Exactly(3),
-            "ini.get(doc, section, key) -> str | null",
-            "Looks up a key in a parsed INI document map (use \"\" for global keys).",
-            |_c, a| {
-                let doc = match &a[0] {
-                    Value::Map(m) => m,
-                    other => return Err(VmError::rt(format!("ini.get: expected map, got {}", other.type_name()))),
-                };
-                let sec = arg_str(a, 1, "ini.get section")?;
-                let key = arg_str(a, 2, "ini.get key")?;
-                let val = doc.get(sec).and_then(|v| match v {
-                    Value::Map(m) => m.get(key).cloned(),
-                    _ => None,
-                });
-                Ok(val.unwrap_or(Value::Null))
-            },
-        );
-        lib.register(
-            "ini.sections",
-            Arity::Exactly(1),
-            "ini.sections(doc) -> list",
-            "Returns the sorted list of section names in a parsed INI document.",
-            |_c, a| match &a[0] {
-                Value::Map(m) => Ok(Value::List(Arc::new(m.keys().map(Value::str).collect()))),
-                other => Err(VmError::rt(format!("ini.sections: expected map, got {}", other.type_name()))),
-            },
-        );
+        lib.namespace("ini", "Multithreaded Cadmium INI parser.", |ns| {
+            ns.register(
+                "parse",
+                Arity::Range(1, 3),
+                "ini.parse(text, [workers, exec]) -> map",
+                "Parses an INI string in parallel across channel workers and returns a map of sections.",
+                |_c, a| {
+                    let text = arg_str(a, 0, "ini.parse")?;
+                    let (workers, exec) = parse_opts(a, 1, "ini.parse")?;
+                    run_parse(text, workers, exec)
+                },
+            );
+            ns.register(
+                "parse_file",
+                Arity::Range(1, 3),
+                "ini.parse_file(path, [workers, exec]) -> map",
+                "Reads and parses an INI file in parallel across channel workers.",
+                |_c, a| {
+                    let path = arg_str(a, 0, "ini.parse_file")?;
+                    let (workers, exec) = parse_opts(a, 1, "ini.parse_file")?;
+                    let text = std::fs::read_to_string(path)
+                        .map_err(|e| VmError::rt(format!("ini.parse_file({path}): {e}")))?;
+                    run_parse(&text, workers, exec)
+                },
+            );
+            ns.register(
+                "get",
+                Arity::Exactly(3),
+                "ini.get(doc, section, key) -> str | null",
+                "Looks up a key in a parsed INI document map (use \"\" for global keys).",
+                |_c, a| {
+                    let doc = match &a[0] {
+                        Value::Map(m) => m,
+                        other => return Err(VmError::rt(format!("ini.get: expected map, got {}", other.type_name()))),
+                    };
+                    let sec = arg_str(a, 1, "ini.get section")?;
+                    let key = arg_str(a, 2, "ini.get key")?;
+                    let val = doc.get(sec).and_then(|v| match v {
+                        Value::Map(m) => m.get(key).cloned(),
+                        _ => None,
+                    });
+                    Ok(val.unwrap_or(Value::Null))
+                },
+            );
+            ns.register(
+                "sections",
+                Arity::Exactly(1),
+                "ini.sections(doc) -> list",
+                "Returns the sorted list of section names in a parsed INI document.",
+                |_c, a| match &a[0] {
+                    Value::Map(m) => Ok(Value::List(Arc::new(m.keys().map(Value::str).collect()))),
+                    other => Err(VmError::rt(format!("ini.sections: expected map, got {}", other.type_name()))),
+                },
+            );
+        });
     }
 }

@@ -142,8 +142,31 @@ impl Interp {
                         other => return Err(VmError::rt(format!("only buffers can be shared, got {}", other.type_name()))),
                     });
                 }
-                Instr::GetField(_) | Instr::LoadRoot => {
-                    return Err(VmError::rt("object/namespace opcodes not yet wired"));
+                Instr::GetField(name) => {
+                    let obj = self.pop()?;
+                    let field = &rt.module.names[name as usize];
+                    let val = match &obj {
+                        Value::Namespace(ns) => ns
+                            .members
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(field)
+                            .cloned()
+                            .ok_or_else(|| {
+                                VmError::rt(format!("unknown builtin `{field}` in namespace `{}`", ns.full_path))
+                            })?,
+                        Value::Map(m) => m.get(field).cloned().unwrap_or(Value::Null),
+                        other => {
+                            return Err(VmError::rt(format!(
+                                "cannot access field `{field}` on {}",
+                                other.type_name()
+                            )))
+                        }
+                    };
+                    self.stack.push(val);
+                }
+                Instr::LoadRoot => {
+                    self.stack.push(Value::Namespace(rt.root.clone()));
                 }
                 Instr::Add | Instr::Sub | Instr::Mul | Instr::Div | Instr::Rem | Instr::Pow | Instr::Eq | Instr::Ne
                 | Instr::Lt | Instr::Le | Instr::Gt | Instr::Ge => {
@@ -188,6 +211,21 @@ impl Interp {
                             let caps = c.captures.clone();
                             self.push_frame(c.func, args, &caps)?;
                         }
+                        Value::NativeFn(b) => {
+                            if !b.arity.accepts(args.len()) {
+                                return Err(VmError::rt(format!(
+                                    "`{}` takes {}, got {}",
+                                    b.name,
+                                    b.arity,
+                                    args.len()
+                                )));
+                            }
+                            let v = {
+                                let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
+                                (b.f)(&mut ctx, &args)?
+                            };
+                            self.stack.push(v);
+                        }
                         other => return Err(VmError::rt(format!("cannot call a value of type {}", other.type_name()))),
                     }
                 }
@@ -205,28 +243,141 @@ impl Interp {
                 }
                 Instr::CallBuiltin { name, argc } => {
                     let args = self.pop_n(argc as usize)?;
-                    let b = rt.resolved[name as usize].as_ref().ok_or_else(|| VmError::rt("unresolved builtin"))?;
-                    let v = {
-                        let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
-                        (b.f)(&mut ctx, &args)?
-                    };
-                    self.stack.push(v);
+                    if let Some(b) = rt.resolved[name as usize].as_ref() {
+                        let v = {
+                            let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
+                            (b.f)(&mut ctx, &args)?
+                        };
+                        self.stack.push(v);
+                    } else {
+                        let bname = &rt.module.names[name as usize];
+                        let member = rt
+                            .root
+                            .members
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(bname)
+                            .cloned();
+                        match member {
+                            Some(Value::NativeFn(b)) => {
+                                if !b.arity.accepts(args.len()) {
+                                    return Err(VmError::rt(format!(
+                                        "`{bname}` takes {}, got {}",
+                                        b.arity,
+                                        args.len()
+                                    )));
+                                }
+                                let v = {
+                                    let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
+                                    (b.f)(&mut ctx, &args)?
+                                };
+                                self.stack.push(v);
+                            }
+                            Some(Value::Closure(c)) => {
+                                self.push_frame(c.func, args, &c.captures)?;
+                            }
+                            Some(other) => {
+                                return Err(VmError::rt(format!(
+                                    "cannot call a value of type {}",
+                                    other.type_name()
+                                )))
+                            }
+                            None => return Err(VmError::rt(format!("unknown builtin `{bname}`"))),
+                        }
+                    }
                 }
                 Instr::CallMethod { name, argc } => {
                     let args = self.pop_n(argc as usize)?;
                     let mname = &rt.module.names[name as usize];
-                    let qualified = format!("{}.{}", args[0].type_name(), mname);
-                    let b = rt.stdlib.get(&qualified).ok_or_else(|| {
-                        VmError::rt(format!("no method `{mname}` on a value of type {}", args[0].type_name()))
-                    })?;
-                    if !b.arity.accepts(args.len()) {
-                        return Err(VmError::rt(format!("`{qualified}` takes {}, got {}", b.arity, args.len())));
+                    match &args[0] {
+                        Value::Namespace(ns) => {
+                            let member = ns
+                                .members
+                                .read()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .get(mname)
+                                .cloned();
+                            match member {
+                                Some(Value::NativeFn(b)) => {
+                                    let call_args = &args[1..];
+                                    if !b.arity.accepts(call_args.len()) {
+                                        return Err(VmError::rt(format!(
+                                            "`{mname}` takes {}, got {}",
+                                            b.arity,
+                                            call_args.len()
+                                        )));
+                                    }
+                                    let v = {
+                                        let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
+                                        (b.f)(&mut ctx, call_args)?
+                                    };
+                                    self.stack.push(v);
+                                }
+                                Some(Value::Closure(c)) => {
+                                    self.push_frame(c.func, args[1..].to_vec(), &c.captures)?;
+                                }
+                                Some(other) => {
+                                    return Err(VmError::rt(format!(
+                                        "cannot call `{mname}` of type {}",
+                                        other.type_name()
+                                    )))
+                                }
+                                None => {
+                                    return Err(VmError::rt(format!(
+                                        "unknown builtin `{mname}` in namespace `{}`",
+                                        ns.full_path
+                                    )))
+                                }
+                            }
+                        }
+                        Value::Map(m) => {
+                            if let Some(member) = m.get(mname).cloned() {
+                                match member {
+                                    Value::Closure(c) => {
+                                        let fn_arity = rt.module.functions[c.func as usize].arity as usize;
+                                        if fn_arity == args.len() {
+                                            self.push_frame(c.func, args, &c.captures)?;
+                                        } else if fn_arity == args.len() - 1 {
+                                            self.push_frame(c.func, args[1..].to_vec(), &c.captures)?;
+                                        } else {
+                                            return Err(VmError::rt(format!(
+                                                "method `{mname}` expects {} argument(s), got {}",
+                                                fn_arity,
+                                                args.len() - 1
+                                            )));
+                                        }
+                                    }
+                                    Value::NativeFn(b) => {
+                                        let call_args = &args[1..];
+                                        if !b.arity.accepts(call_args.len()) {
+                                            return Err(VmError::rt(format!(
+                                                "`{mname}` takes {}, got {}",
+                                                b.arity,
+                                                call_args.len()
+                                            )));
+                                        }
+                                        let v = {
+                                            let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
+                                            (b.f)(&mut ctx, call_args)?
+                                        };
+                                        self.stack.push(v);
+                                    }
+                                    other => {
+                                        return Err(VmError::rt(format!(
+                                            "cannot call field `{mname}` of type {}",
+                                            other.type_name()
+                                        )))
+                                    }
+                                }
+                            } else {
+                                self.invoke_type_method(&rt, "map", mname, args)?;
+                            }
+                        }
+                        other => {
+                            let ty = other.type_name();
+                            self.invoke_type_method(&rt, ty, mname, args)?;
+                        }
                     }
-                    let v = {
-                        let mut ctx = Ctx { rt: &rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
-                        (b.f)(&mut ctx, &args)?
-                    };
-                    self.stack.push(v);
                 }
                 Instr::Ret => {
                     let v = self.pop()?;
@@ -238,6 +389,43 @@ impl Interp {
                     self.stack.push(v);
                 }
             }
+        }
+    }
+
+    fn invoke_type_method(&mut self, rt: &Arc<Runtime>, ty: &str, mname: &str, args: Vec<Value>) -> VmResult<()> {
+        let member = {
+            let root = rt.root.members.read().unwrap_or_else(|e| e.into_inner());
+            match root.get(ty) {
+                Some(Value::Namespace(ns)) => ns
+                    .members
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(mname)
+                    .cloned(),
+                _ => None,
+            }
+        };
+        match member {
+            Some(Value::NativeFn(b)) => {
+                if !b.arity.accepts(args.len()) {
+                    return Err(VmError::rt(format!(
+                        "`{ty}.{mname}` takes {}, got {}",
+                        b.arity,
+                        args.len()
+                    )));
+                }
+                let v = {
+                    let mut ctx = Ctx { rt, current: self.current.as_ref(), worker: self.worker.as_ref() };
+                    (b.f)(&mut ctx, &args)?
+                };
+                self.stack.push(v);
+                Ok(())
+            }
+            Some(Value::Closure(c)) => {
+                self.push_frame(c.func, args, &c.captures)?;
+                Ok(())
+            }
+            _ => Err(VmError::rt(format!("no method `{mname}` on a value of type {ty}"))),
         }
     }
 }

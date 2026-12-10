@@ -305,7 +305,8 @@ impl Compiler {
         let else_l = self.cur().fb.new_label();
         let end_l = self.cur().fb.new_label();
         let await_name = self.mb.name("await_incoming");
-        self.emit(Instr::CallBuiltin { name: await_name, argc: 0 });
+        self.emit(Instr::LoadRoot);
+        self.emit(Instr::CallMethod { name: await_name, argc: 1 });
         self.jump(Instr::JumpIfNullOrFalse(0), else_l);
         self.cur().scopes.push(HashMap::new());
         let idx = self.declare(name);
@@ -379,6 +380,8 @@ impl Compiler {
             ExprKind::Ident(n) => {
                 if let Some(idx) = self.local(n) {
                     self.emit(Instr::LoadCell(idx));
+                } else if n == "cadm" {
+                    self.emit(Instr::LoadRoot);
                 } else if let Some((f, _)) = self.fns.get(n).copied() {
                     self.emit(Instr::FuncRef(f));
                 } else {
@@ -422,8 +425,10 @@ impl Compiler {
                 });
             }
             ExprKind::Call(callee, args) => self.call(e.span, callee, args)?,
-            ExprKind::Member(..) => {
-                return Err(CompileError::new("fields are not supported; call a method with `(...)`", e.span))
+            ExprKind::Member(obj, field) => {
+                self.expr(obj)?;
+                let name = self.mb.name(field);
+                self.emit(Instr::GetField(name));
             }
             ExprKind::Closure { params, body } => {
                 self.stack.push(FnState::new("<closure>", params, true, e.span)?);
@@ -468,26 +473,26 @@ impl Compiler {
                 }
             }
             ExprKind::Member(obj, method) => {
-                if let Some(mut path) = self.cadm_path(obj) {
-                    path.push(method.clone());
-                    let joined = path.join(".");
-                    if matches!(joined.as_str(), "pi.request" | "pi.request_async" | "pi.reply" | "chan.send") {
-                        self.args_with_move(args, 1)?;
-                    } else {
-                        self.args(args)?;
-                    }
-                    let name = self.mb.name(&joined);
-                    self.emit(Instr::CallBuiltin { name, argc });
+                let is_cadm_move = self
+                    .cadm_path(obj)
+                    .map(|mut p| {
+                        p.push(method.clone());
+                        matches!(
+                            p.join(".").as_str(),
+                            "pi.request" | "pi.request_async" | "pi.reply" | "chan.send"
+                        )
+                    })
+                    .unwrap_or(false);
+                self.expr(obj)?;
+                if is_cadm_move {
+                    self.args_with_move(args, 1)?;
+                } else if method == "send" {
+                    self.args_with_move(args, 0)?;
                 } else {
-                    self.expr(obj)?;
-                    if method == "send" {
-                        self.args_with_move(args, 0)?;
-                    } else {
-                        self.args(args)?;
-                    }
-                    let name = self.mb.name(method);
-                    self.emit(Instr::CallMethod { name, argc: argc + 1 });
+                    self.args(args)?;
                 }
+                let name = self.mb.name(method);
+                self.emit(Instr::CallMethod { name, argc: argc + 1 });
             }
             _ => {
                 self.expr(callee)?;
@@ -621,14 +626,18 @@ mod tests {
     }
 
     #[test]
-    fn cadm_paths_become_builtins_and_locals_become_methods() {
-        let m = ok("let x = cadm.channel(); x.send(1); cadm.str.to(b\"a\", \"utf-8\"); println(\"hi\");");
+    fn cadm_paths_become_namespace_lookups_and_methods() {
+        let m = ok("let x = cadm.channel(); x.send(1); cadm.str.to(b\"a\", \"utf-8\"); let j = cadm.json; let p = j.parse; println(\"hi\");");
         assert!(m.names.contains(&"channel".to_string()));
-        assert!(m.names.contains(&"str.to".to_string()));
+        assert!(m.names.contains(&"str".to_string()));
+        assert!(m.names.contains(&"to".to_string()));
         assert!(m.names.contains(&"send".to_string()));
+        assert!(m.names.contains(&"json".to_string()));
+        assert!(m.names.contains(&"parse".to_string()));
         assert!(m.names.contains(&"println".to_string()));
+        assert!(main_code(&m).contains(&Instr::LoadRoot));
+        assert!(main_code(&m).iter().any(|i| matches!(i, Instr::GetField(_))));
         assert!(main_code(&m).iter().any(|i| matches!(i, Instr::CallMethod { argc: 2, .. })));
-        assert!(err("cadm.x;").contains("fields are not supported"));
     }
 
     #[test]

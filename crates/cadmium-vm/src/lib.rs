@@ -11,5 +11,5 @@ pub mod stdlib;
 pub mod value;
 
 pub use runtime::{Runtime, RuntimeConfig, WorkerState};
-pub use stdlib::{Arity, Ctx, StdModule, Stdlib};
-pub use value::{ChanCap, Closure, Value, VmChannel, VmError, VmResult};
+pub use stdlib::{Arity, Builtin, Ctx, Namespace, StdModule, Stdlib};
+pub use value::{ChanCap, Closure, NamespaceObj, Value, VmChannel, VmError, VmResult};

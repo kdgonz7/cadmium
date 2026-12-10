@@ -196,8 +196,8 @@ fn cmd_stdlib(args: &[String]) -> Result<(), String> {
         lib.to_json()
     } else {
         let mut s = String::new();
-        for b in lib.iter() {
-            s.push_str(&format!("{:<22} {:<32} {}\n", b.name, b.sig, b.doc));
+        for (path, b) in lib.iter() {
+            s.push_str(&format!("{:<22} {:<32} {}\n", path, b.sig, b.doc));
         }
         s
     };

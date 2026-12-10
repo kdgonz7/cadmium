@@ -302,40 +302,44 @@ impl StdModule for SysModule {
     }
 
     fn install(&self, lib: &mut Stdlib) {
-        lib.register("env.get", Arity::Range(1, 2), "env.get(name, [default]) -> str | null", "Reads an environment variable, returning default (or null) if unset.", |_c, a| {
-            let key = arg_str(a, 0, "env.get")?;
-            Ok(match std::env::var(key) {
-                Ok(v) => Value::str(v),
-                Err(_) => a.get(1).cloned().unwrap_or(Value::Null),
-            })
-        });
-        lib.register("env.cwd", Arity::Exactly(0), "env.cwd() -> str", "Returns the current working directory.", |_c, _a| {
-            std::env::current_dir()
-                .map(|p| Value::str(p.to_string_lossy()))
-                .map_err(|e| VmError::rt(format!("env.cwd: {e}")))
-        });
-        lib.register("env.os", Arity::Exactly(0), "env.os() -> str", "Returns the operating system name.", |_c, _a| {
-            Ok(Value::str(std::env::consts::OS))
-        });
-        lib.register("env.cpus", Arity::Exactly(0), "env.cpus() -> int", "Returns available CPU parallelism.", |_c, _a| {
-            let n = std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1);
-            Ok(Value::Int(n as i64))
+        lib.namespace("env", "Process environment and host information.", |ns| {
+            ns.register("get", Arity::Range(1, 2), "env.get(name, [default]) -> str | null", "Reads an environment variable, returning default (or null) if unset.", |_c, a| {
+                let key = arg_str(a, 0, "env.get")?;
+                Ok(match std::env::var(key) {
+                    Ok(v) => Value::str(v),
+                    Err(_) => a.get(1).cloned().unwrap_or(Value::Null),
+                })
+            });
+            ns.register("cwd", Arity::Exactly(0), "env.cwd() -> str", "Returns the current working directory.", |_c, _a| {
+                std::env::current_dir()
+                    .map(|p| Value::str(p.to_string_lossy()))
+                    .map_err(|e| VmError::rt(format!("env.cwd: {e}")))
+            });
+            ns.register("os", Arity::Exactly(0), "env.os() -> str", "Returns the operating system name.", |_c, _a| {
+                Ok(Value::str(std::env::consts::OS))
+            });
+            ns.register("cpus", Arity::Exactly(0), "env.cpus() -> int", "Returns available CPU parallelism.", |_c, _a| {
+                let n = std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1);
+                Ok(Value::Int(n as i64))
+            });
         });
 
-        lib.register("json.stringify", Arity::Exactly(1), "json.stringify(value) -> str", "Serializes a value (null, bool, int, float, str, list, map) to JSON.", |_c, a| {
-            let mut out = String::new();
-            write_json(&a[0], &mut out)?;
-            Ok(Value::str(out))
-        });
-        lib.register("json.parse", Arity::Exactly(1), "json.parse(text) -> value", "Parses a JSON string into Cadmium values.", |_c, a| {
-            let text = arg_str(a, 0, "json.parse")?;
-            let mut p = JsonParser { src: text.as_bytes(), pos: 0, depth: 0 };
-            let v = p.parse_value()?;
-            p.skip_ws();
-            if p.pos != p.src.len() {
-                return Err(p.err("trailing characters after JSON value"));
-            }
-            Ok(v)
+        lib.namespace("json", "JSON serialization and parsing.", |ns| {
+            ns.register("stringify", Arity::Exactly(1), "json.stringify(value) -> str", "Serializes a value (null, bool, int, float, str, list, map) to JSON.", |_c, a| {
+                let mut out = String::new();
+                write_json(&a[0], &mut out)?;
+                Ok(Value::str(out))
+            });
+            ns.register("parse", Arity::Exactly(1), "json.parse(text) -> value", "Parses a JSON string into Cadmium values.", |_c, a| {
+                let text = arg_str(a, 0, "json.parse")?;
+                let mut p = JsonParser { src: text.as_bytes(), pos: 0, depth: 0 };
+                let v = p.parse_value()?;
+                p.skip_ws();
+                if p.pos != p.src.len() {
+                    return Err(p.err("trailing characters after JSON value"));
+                }
+                Ok(v)
+            });
         });
     }
 }

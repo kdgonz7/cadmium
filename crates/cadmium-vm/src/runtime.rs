@@ -3,7 +3,7 @@
 use crate::interp::Interp;
 use crate::perf::Perf;
 use crate::stdlib::{Builtin, Stdlib};
-use crate::value::{Closure, Value, VmChannel, VmError, VmResult};
+use crate::value::{Closure, NamespaceObj, Value, VmChannel, VmError, VmResult};
 use cadmium_chan::{Exec, Scheduler, TaskHandle};
 use cadmium_ir::{Const, Instr, Module};
 use std::collections::HashSet;
@@ -43,6 +43,7 @@ pub struct WorkerState {
 pub struct Runtime {
     pub module: Module,
     pub stdlib: Stdlib,
+    pub root: Arc<NamespaceObj>,
     pub cfg: RuntimeConfig,
     pub sched: Scheduler,
     pub perf: Perf,
@@ -71,12 +72,14 @@ impl Runtime {
         let mut resolved: Vec<Option<Builtin>> = vec![None; module.names.len()];
         for (idx, argc) in used {
             let name = &module.names[idx as usize];
-            let b = stdlib.get(name).ok_or_else(|| VmError::Load(format!("unknown builtin `{name}`")))?;
-            if !b.arity.accepts(argc as usize) {
-                return Err(VmError::Load(format!("builtin `{name}` takes {}, called with {argc}", b.arity)));
+            if let Some(b) = stdlib.get(name) {
+                if !b.arity.accepts(argc as usize) {
+                    return Err(VmError::Load(format!("builtin `{name}` takes {}, called with {argc}", b.arity)));
+                }
+                resolved[idx as usize] = Some(b.clone());
             }
-            resolved[idx as usize] = Some(b.clone());
         }
+        let root = stdlib.root.materialize("cadm");
         let consts = module
             .consts
             .iter()
@@ -93,6 +96,7 @@ impl Runtime {
             sched: Scheduler::new(cfg.lanes),
             module,
             stdlib,
+            root,
             consts,
             resolved,
             cfg,

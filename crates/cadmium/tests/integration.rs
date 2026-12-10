@@ -36,14 +36,28 @@ fn bytecode_roundtrip_with_default_stdlib() {
     let rt = run_bytecode(&bytes, cap_cfg()).unwrap();
     assert_eq!(rt.captured_output(), "cadmium\n");
     let dis = disassemble(src).unwrap();
-    assert!(dis.contains("ini.parse"));
+    assert!(dis.contains("ini") && dis.contains("parse"));
 }
 
 #[test]
 fn default_stdlib_json_exports_all_families() {
     let json = default_stdlib().to_json();
-    for expected in ["channel", "converge", "perf.start", "ini.parse", "ini.parse_file", "str.to", "math.sqrt"] {
-        assert!(json.contains(&format!("\"{expected}\"")), "missing {expected} in stdlib json");
+    for expected in [
+        "\"namespaces\"",
+        "\"channel\"",
+        "\"converge\"",
+        "\"perf\"",
+        "\"ini\"",
+        "\"parse_file\"",
+        "\"str\"",
+        "\"math\"",
+        "\"sqrt\"",
+        "\"json\"",
+        "\"obj\"",
+        "\"fs\"",
+        "\"pi\"",
+    ] {
+        assert!(json.contains(expected), "missing {expected} in stdlib json");
     }
 }
 
