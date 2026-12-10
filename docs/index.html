@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -84,38 +84,14 @@
             closures capture channel handles directly, and multi-channel concurrency is built into the execution model
             with configurable schedulers and pi-calculus capabilities.
           </p>
-          <div class="hero-links">
-            <a class="btn-primary" href="#getting-started">Get Started</a>
-            <a class="btn-secondary" href="#go-stdlib">Go-Style Concurrency Libs</a>
-            <a class="btn-secondary" href="#stdlib-reference">Stdlib Reference</a>
-          </div>
         </div>
 
-        <div class="card-grid">
-          <div class="card">
-            <h3 class="card-title">Channels Instead of Slots</h3>
-            <p>Every <code>let</code> binding opens a one-slot <code>latest</code> channel. Reading peeks cleanly;
-              assigning pushes a new value; closures capture shared channel references directly.</p>
-          </div>
-          <div class="card">
-            <h3 class="card-title">First-Class Scheduling</h3>
-            <p>Open channels in <code>queue</code>, <code>drop_newest</code>, <code>drop_oldest</code>,
-              <code>mutex</code>, or <code>latest</code> mode backed by dedicated OS threads, round-robin lanes, or
-              weighted lottery workers.</p>
-          </div>
-          <div class="card">
-            <h3 class="card-title">Pi-Calculus Safety</h3>
-            <p>Enforce directional <code>sender</code> and <code>receiver</code> handles, compose <code>fan_in</code>,
-              <code>fan_out</code>, and <code>select</code> topologies, and exchange typed one-shot replies with
-              <code>pi.request</code>.</p>
-          </div>
-          <div class="card">
-            <h3 class="card-title">Self-Hosted Stdlib</h3>
-            <p>First-class nested <code>Namespace</code> objects and <code>cadm.define</code> power Go-style
-              <code>flow</code>, <code>sync</code>, <code>context</code>, <code>iter</code>, <code>result</code>, and
-              <code>strings</code> modules written purely in Cadmium.</p>
-          </div>
-        </div>
+        <ul>
+          <li><strong>Channels Instead of Slots:</strong> Every <code>let</code> binding opens a one-slot <code>latest</code> channel. Reading peeks cleanly; assigning pushes a new value; closures capture shared channel references directly.</li>
+          <li><strong>First-Class Scheduling:</strong> Open channels in <code>queue</code>, <code>drop_newest</code>, <code>drop_oldest</code>, <code>mutex</code>, or <code>latest</code> mode backed by dedicated OS threads, round-robin lanes, or weighted lottery workers.</li>
+          <li><strong>Pi-Calculus Safety:</strong> Enforce directional <code>sender</code> and <code>receiver</code> handles, compose <code>fan_in</code>, <code>fan_out</code>, and <code>select</code> topologies, and exchange typed one-shot replies with <code>pi.request</code>.</li>
+          <li><strong>Self-Hosted Stdlib:</strong> First-class nested <code>Namespace</code> objects and <code>cadm.define</code> power Go-style <code>flow</code>, <code>sync</code>, <code>context</code>, <code>iter</code>, <code>result</code>, and <code>strings</code> modules written purely in Cadmium.</li>
+        </ul>
 
         <div class="code-block">
           <div class="code-bar"><span>Cadmium — Shared Channel Workers</span><button type="button"
