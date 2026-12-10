@@ -41,6 +41,48 @@ impl StdModule for CollModule {
             }
             other => Err(VmError::rt(format!("list.get: expected list, got {}", other.type_name()))),
         });
+        lib.register("list.slice", Arity::Exactly(3), "list.slice(l, start, end) -> list", "Sub-list [start..end], clamped to bounds.", |_c, a| match &a[0] {
+            Value::List(l) => {
+                let s = arg_int(a, 1, "list.slice")?;
+                let e = arg_int(a, 2, "list.slice")?;
+                let len = l.len();
+                let s_idx = usize::try_from(s.max(0)).unwrap_or(len).min(len);
+                let e_idx = usize::try_from(e.max(0)).unwrap_or(len).min(len);
+                let slice = if s_idx >= e_idx { Vec::new() } else { l[s_idx..e_idx].to_vec() };
+                Ok(Value::List(Arc::new(slice)))
+            }
+            other => Err(VmError::rt(format!("list.slice: expected list, got {}", other.type_name()))),
+        });
+        lib.register("list.concat", Arity::Exactly(2), "list.concat(a, b) -> list", "Concatenates two lists.", |_c, a| match (&a[0], &a[1]) {
+            (Value::List(la), Value::List(lb)) => {
+                let mut out = Vec::with_capacity(la.len() + lb.len());
+                out.extend_from_slice(la);
+                out.extend_from_slice(lb);
+                Ok(Value::List(Arc::new(out)))
+            }
+            (Value::List(_), other) => Err(VmError::rt(format!("list.concat: expected list, got {}", other.type_name()))),
+            (other, _) => Err(VmError::rt(format!("list.concat: expected list, got {}", other.type_name()))),
+        });
+        lib.register("list.contains", Arity::Exactly(2), "list.contains(l, value) -> bool", "Returns true if value is in list.", |_c, a| match &a[0] {
+            Value::List(l) => Ok(Value::Bool(l.iter().any(|x| x == &a[1]))),
+            other => Err(VmError::rt(format!("list.contains: expected list, got {}", other.type_name()))),
+        });
+        lib.register("list.reverse", Arity::Exactly(1), "list.reverse(l) -> list", "Returns a new list in reverse order.", |_c, a| match &a[0] {
+            Value::List(l) => {
+                let mut rev = (**l).clone();
+                rev.reverse();
+                Ok(Value::List(Arc::new(rev)))
+            }
+            other => Err(VmError::rt(format!("list.reverse: expected list, got {}", other.type_name()))),
+        });
+        lib.register("list.join", Arity::Exactly(2), "list.join(l, sep) -> str", "Joins stringified list elements with sep.", |_c, a| match &a[0] {
+            Value::List(l) => {
+                let sep = arg_str(a, 1, "list.join")?;
+                let parts: Vec<String> = l.iter().map(ToString::to_string).collect();
+                Ok(Value::str(parts.join(sep)))
+            }
+            other => Err(VmError::rt(format!("list.join: expected list, got {}", other.type_name()))),
+        });
         lib.register("map.new", Arity::Exactly(0), "map.new() -> map", "Creates an empty map.", |_c, _a| {
             Ok(Value::Map(Arc::new(std::collections::BTreeMap::new())))
         });
@@ -85,6 +127,19 @@ impl StdModule for CollModule {
         lib.register("map.len", Arity::Exactly(1), "map.len(m) -> int", "Number of entries.", |_c, a| match &a[0] {
             Value::Map(m) => Ok(Value::Int(m.len() as i64)),
             other => Err(VmError::rt(format!("map.len: expected map, got {}", other.type_name()))),
+        });
+        lib.register("map.remove", Arity::Exactly(2), "map.remove(m, key) -> map", "Returns a new map without key.", |_c, a| match &a[0] {
+            Value::Map(m) => {
+                let key = arg_str(a, 1, "map.remove")?;
+                let mut next = (**m).clone();
+                next.remove(key);
+                Ok(Value::Map(Arc::new(next)))
+            }
+            other => Err(VmError::rt(format!("map.remove: expected map, got {}", other.type_name()))),
+        });
+        lib.register("map.values", Arity::Exactly(1), "map.values(m) -> list", "Values in sorted key order.", |_c, a| match &a[0] {
+            Value::Map(m) => Ok(Value::List(Arc::new(m.values().cloned().collect()))),
+            other => Err(VmError::rt(format!("map.values: expected map, got {}", other.type_name()))),
         });
     }
 }

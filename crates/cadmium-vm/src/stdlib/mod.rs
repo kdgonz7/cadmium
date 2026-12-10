@@ -38,6 +38,7 @@ mod math;
 mod obj;
 mod perfmod;
 mod pi;
+mod sys;
 mod text;
 
 use crate::runtime::{Runtime, WorkerState};
@@ -188,6 +189,7 @@ pub fn default_modules() -> Vec<Box<dyn StdModule>> {
         Box::new(coll::CollModule),
         Box::new(obj::ObjModule),
         Box::new(fs::FsModule),
+        Box::new(sys::SysModule),
         Box::new(perfmod::PerfModule),
     ]
 }

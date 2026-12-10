@@ -657,3 +657,32 @@ fn fs_and_path_modules_manage_files_and_dirs() {
         "true true\ntrue hello world\n11 11\n11 [\"hello.txt\", \"moved.txt\"]\nmoved.txt txt sub\nfalse\n"
     );
 }
+
+#[test]
+fn env_json_and_extended_collection_builtins() {
+    let src = r#"
+        println(cadm.len(cadm.env.os()) > 0, " ", cadm.env.cpus() >= 1, " ", cadm.len(cadm.env.cwd()) > 0);
+        println(cadm.env.get("CADMIUM_DEFINITELY_UNSET_VAR_XYZ", "fallback"));
+
+        let obj = cadm.obj.from("Job", cadm.map.new().set("id", 7).set("tags", cadm.list.of("fast", "safe")));
+        let encoded = cadm.json.stringify(obj);
+        let decoded = cadm.json.parse(encoded);
+        println(cadm.obj.is(decoded, "Job"), " ", decoded.get("id"), " ", decoded.get("tags").get(1));
+
+        let uni = cadm.json.parse("{\"s\":\"a\\n\\u00e9\\ud83d\\ude00\",\"n\":-3.5,\"ok\":true,\"z\":null}");
+        println(uni.get("n"), " ", uni.get("ok"), " ", uni.get("z") == null, " ", cadm.str.contains(uni.get("s"), "é"));
+
+        let xs = cadm.list.of(1, 2, 3, 4);
+        println(xs.slice(1, 3), " ", xs.reverse(), " ", xs.contains(3), " ", xs.join("-"));
+        println(cadm.list.concat(cadm.list.of(1), cadm.list.of(2, 3)));
+
+        let m = cadm.map.new().set("b", 2).set("a", 1).remove("b");
+        println(m.values());
+    "#;
+    assert_eq!(
+        run(src),
+        "true true true\nfallback\ntrue 7 safe\n-3.5 true true true\n[2, 3] [4, 3, 2, 1] true 1-2-3-4\n[1, 2, 3]\n[1]\n"
+    );
+    assert!(fails("cadm.json.parse(\"{bad}\");").contains("json.parse"));
+    assert!(fails("cadm.json.stringify(cadm.channel());").contains("json.stringify"));
+}
