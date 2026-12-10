@@ -55,15 +55,76 @@ function makeItem(
   kind: vscode.CompletionItemKind,
   detail: string,
   doc: string,
-  insertSnippet?: string
+  insertSnippet?: string,
+  sortText?: string,
+  filterText?: string
 ): vscode.CompletionItem {
   const item = new vscode.CompletionItem(label, kind);
   item.detail = detail;
-  item.documentation = new vscode.MarkdownString(doc);
+  if (doc) {
+    item.documentation = new vscode.MarkdownString(doc);
+  }
   if (insertSnippet) {
     item.insertText = new vscode.SnippetString(insertSnippet);
   }
+  if (sortText) {
+    item.sortText = sortText;
+  }
+  if (filterText) {
+    item.filterText = filterText;
+  }
   return item;
+}
+
+function provideCadmSubCompletions(entries: BuiltinEntry[], prefixWithDot: string): vscode.CompletionItem[] {
+  const items: vscode.CompletionItem[] = [];
+  const subNamespaces = new Set<string>();
+  for (const b of entries) {
+    if (!b.name.startsWith(prefixWithDot)) {
+      continue;
+    }
+    const rest = b.name.slice(prefixWithDot.length);
+    const dot = rest.indexOf(".");
+    if (dot === -1) {
+      items.push(
+        makeItem(
+          rest,
+          vscode.CompletionItemKind.Function,
+          b.signature,
+          b.doc,
+          `${rest}($1)`,
+          `0_${rest}`
+        )
+      );
+    } else {
+      const sub = rest.slice(0, dot);
+      subNamespaces.add(sub);
+      items.push(
+        makeItem(
+          rest,
+          vscode.CompletionItemKind.Function,
+          b.signature,
+          b.doc,
+          `${rest}($1)`,
+          `2_${rest}`,
+          rest
+        )
+      );
+    }
+  }
+  for (const sub of Array.from(subNamespaces).sort()) {
+    items.push(
+      makeItem(
+        sub,
+        vscode.CompletionItemKind.Module,
+        `cadm.${prefixWithDot}${sub} namespace`,
+        `Sub-namespace \`${prefixWithDot}${sub}\`.`,
+        undefined,
+        `1_${sub}`
+      )
+    );
+  }
+  return items;
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -95,24 +156,13 @@ export function activate(context: vscode.ExtensionContext): void {
           ];
         }
 
-        const cadmNsMatch = linePrefix.match(/\bcadm\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$/);
-        if (cadmNsMatch) {
-          const ns = cadmNsMatch[1];
-          const prefix = `${ns}.`;
-          return entries
-            .filter((b) => b.name.startsWith(prefix))
-            .map((b) => {
-              const short = b.name.slice(prefix.length);
-              return makeItem(
-                short,
-                vscode.CompletionItemKind.Function,
-                b.signature,
-                b.doc,
-                `${short}($1)`
-              );
-            });
+        // Arbitrary depth under `cadm.<ns>.` or `cadm.<ns>.<sub>.`
+        const cadmSubMatch = linePrefix.match(/\bcadm\.((?:[A-Za-z_][A-Za-z0-9_]*\.)+)[A-Za-z0-9_]*$/);
+        if (cadmSubMatch) {
+          return provideCadmSubCompletions(entries, cadmSubMatch[1]);
         }
 
+        // Top of `cadm.` — expose ALL top-level functions, ALL namespaces (including `chan`), and ALL qualified `ns.fn` entries.
         if (/\bcadm\.[A-Za-z0-9_]*$/.test(linePrefix)) {
           const items: vscode.CompletionItem[] = [];
           const namespaces = new Set<string>();
@@ -125,14 +175,24 @@ export function activate(context: vscode.ExtensionContext): void {
                   vscode.CompletionItemKind.Function,
                   b.signature,
                   b.doc,
-                  `${b.name}($1)`
+                  `${b.name}($1)`,
+                  `0_${b.name}`
                 )
               );
             } else {
               const ns = b.name.slice(0, dot);
-              if (ns !== "chan") {
-                namespaces.add(ns);
-              }
+              namespaces.add(ns);
+              items.push(
+                makeItem(
+                  b.name,
+                  vscode.CompletionItemKind.Function,
+                  b.signature,
+                  b.doc,
+                  `${b.name}($1)`,
+                  `2_${b.name}`,
+                  b.name
+                )
+              );
             }
           }
           for (const ns of Array.from(namespaces).sort()) {
@@ -141,7 +201,9 @@ export function activate(context: vscode.ExtensionContext): void {
                 ns,
                 vscode.CompletionItemKind.Module,
                 `cadm.${ns} namespace`,
-                `Standard library module \`${ns}\`.`
+                `Standard library module \`${ns}\`.`,
+                undefined,
+                `1_${ns}`
               )
             );
           }
